@@ -1400,6 +1400,13 @@ export const CentralAdminPortal: React.FC<CentralAdminPortalProps> = ({ currentU
                         </div>
                       </div>
 
+                      {app.additional_details?.eligibility_statement && (
+                        <div className="p-2.5 rounded-lg bg-[#F7F7F3] border border-[#E2E8F0] text-[#14243A]">
+                          <strong className="text-[10px] uppercase text-[#64748B] block">Applicant Eligibility Justification:</strong>
+                          <span>{app.additional_details.eligibility_statement}</span>
+                        </div>
+                      )}
+
                       {app.status === 'REJECTED' && app.rejection_reason && (
                         <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-800">
                           <strong>Rejection Reason:</strong> {app.rejection_reason}

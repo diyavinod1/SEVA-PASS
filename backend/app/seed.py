@@ -373,6 +373,99 @@ def seed_database():
         VALUES ('rev-01', ?, 'user-head-nc-01', 'Movement order cancelled due to weather closure of NH-44', 'Operational Cancellation', ?)
     """, (pass4_id, now_iso))
 
+    # 6. Seed Statutory NHAI Rule 11 Exemption Categories (Assigned to Central Admin Authority)
+    import json as _json
+    default_categories = [
+        {
+            "id": "cat-rule11-gallantry",
+            "code": "RULE11-GALLANTRY",
+            "name": "Gallantry Award Recipients (PVC / AC / MVC / KC / VC / SC)",
+            "description": "Exemption for recipients of Param Vir Chakra, Ashok Chakra, Maha Vir Chakra, Kirti Chakra, Vir Chakra, or Shaurya Chakra.",
+            "eligibility_requirements": "Valid prescribed photo identity card / official gallantry award citation issued by the Ministry of Defence or Government of India.",
+            "docs": [
+                {"key": "identity_proof", "label": "Official Photo Identity Card", "required": True, "description": "Government-issued or MoD photo ID"},
+                {"key": "award_certificate", "label": "Gallantry Award Citation / Gazette", "required": True, "description": "Official award certificate or citation"}
+            ],
+            "policy": "FIXED_DAYS",
+            "days": 365,
+            "rule": "NH Fee (Determination of Rates and Collection) Rules, 2008 — Rule 11(1)(l)",
+            "instructions": "Upload clear scans of your official photo ID and award citation for Central Admin verification."
+        },
+        {
+            "id": "cat-rule11-pwd",
+            "code": "RULE11-PWD",
+            "name": "Specially Designed Vehicle for Persons with Disabilities",
+            "description": "Exemption for mechanical vehicles specially designed and constructed for use by persons with physical disabilities.",
+            "eligibility_requirements": "Valid UDID / Medical Disability Certificate and Vehicle RC reflecting adapted/invalid carriage classification.",
+            "docs": [
+                {"key": "disability_certificate", "label": "UDID / Disability Certificate", "required": True, "description": "Valid government-issued disability certificate"},
+                {"key": "vehicle_rc", "label": "Adapted Vehicle RC", "required": True, "description": "Registration Certificate showing adapted vehicle"}
+            ],
+            "policy": "FIXED_DAYS",
+            "days": 365,
+            "rule": "NH Fee (Determination of Rates and Collection) Rules, 2008 — Rule 11(1)(m)",
+            "instructions": "Ensure the vehicle registration number matches the RC uploaded."
+        },
+        {
+            "id": "cat-rule11-emergency",
+            "code": "RULE11-EMERGENCY",
+            "name": "Emergency & Essential Services (Ambulance / Fire / Funeral Van)",
+            "description": "Exemption for designated ambulances, fire-fighting vehicles, and funeral vans operating on national highways.",
+            "eligibility_requirements": "Vehicle must be officially registered and deployed as an ambulance, fire-fighting vehicle, or funeral van.",
+            "docs": [
+                {"key": "vehicle_rc", "label": "Vehicle Registration Certificate (RC)", "required": True, "description": "RC specifying emergency vehicle class"},
+                {"key": "service_permit", "label": "Hospital / Municipal / Fire Auth Letter", "required": True, "description": "Official deployment authorization"}
+            ],
+            "policy": "FIXED_DAYS",
+            "days": 365,
+            "rule": "NH Fee (Determination of Rates and Collection) Rules, 2008 — Rule 11(1)(h)-(j)",
+            "instructions": "Upload both the vehicle RC and official emergency service authorization letter."
+        },
+        {
+            "id": "cat-rule11-public-rep",
+            "code": "RULE11-PUBLIC-REP",
+            "name": "Constitutional Authorities & Public Representatives (MP / MLA / MLC)",
+            "description": "Exemption for Members of Parliament (all-India) and Members of State Legislatures (within respective state) as per Rule 11.",
+            "eligibility_requirements": "Valid official Secretariat / Parliamentary identity card.",
+            "docs": [
+                {"key": "official_id", "label": "Parliamentary / Legislative Secretariat ID", "required": True, "description": "Official active term identity card"}
+            ],
+            "policy": "FIXED_DAYS",
+            "days": 365,
+            "rule": "NH Fee (Determination of Rates and Collection) Rules, 2008 — Rule 11(1)(a)-(g)",
+            "instructions": "Upload a clear scan of your official Secretariat ID card."
+        },
+        {
+            "id": "cat-rule11-custom",
+            "code": "RULE11-OTHER",
+            "name": "Other Statutory / Special Exemption (Self-Declared)",
+            "description": "For applicants claiming toll exemption under another valid statutory rule, government notification, or competent authority directive. State your reason and attach proof for Central Admin decision.",
+            "eligibility_requirements": "Applicant must clearly state the legal/official basis for exemption and upload supporting documents. Subject to Central Admin approval or rejection.",
+            "docs": [
+                {"key": "identity_proof", "label": "Government Photo ID", "required": True, "description": "Aadhaar / Passport / Official ID"},
+                {"key": "supporting_proof", "label": "Supporting Notification / Proof", "required": True, "description": "Official order, certificate, or supporting document"}
+            ],
+            "policy": "AUTHORITY_DEFINED",
+            "days": 180,
+            "rule": "NH Fee Rules, 2008 — Rule 11 / Competent Authority Directive",
+            "instructions": "Clearly explain why you are eligible for toll-free exemption and upload your supporting documents. Central Admin will review and approve or reject."
+        }
+    ]
+
+    for c in default_categories:
+        cursor.execute("""
+            INSERT OR IGNORE INTO exemption_categories
+            (id, code, name, description, eligibility_requirements, required_documents_json,
+             validity_policy_type, validity_days, rule_reference, applicant_instructions,
+             authorized_department_id, authorized_reviewer_id, authority_verified, is_active,
+             created_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'user-admin-01', TRUE, TRUE, 'user-admin-01', ?, ?)
+        """, (
+            c["id"], c["code"], c["name"], c["description"], c["eligibility_requirements"],
+            _json.dumps(c["docs"]), c["policy"], c["days"], c["rule"], c["instructions"],
+            now_iso, now_iso
+        ))
+
     conn.commit()
     conn.close()
 

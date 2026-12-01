@@ -33,10 +33,16 @@ interface PersonnelPortalProps {
 }
 
 export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser }) => {
+  const isPublicApplicant =
+    currentUser.service_category === 'Public / Exemption Applicant' ||
+    currentUser.rank === 'Applicant';
+
   const [activeTab, setActiveTab] = useState<
     'overview' | 'apply' | 'applications' | 'exemption-apps' | 'passes' | 'credentials' | 'history' | 'profile'
   >('overview');
-  const [applicationMode, setApplicationMode] = useState<'choose' | 'journey' | 'exemption'>('choose');
+  const [applicationMode, setApplicationMode] = useState<'choose' | 'journey' | 'exemption'>(
+    isPublicApplicant ? 'exemption' : 'choose'
+  );
   const [applications, setApplications] = useState<PassApplication[]>([]);
   const [exemptionApps, setExemptionApps] = useState<ExemptionApplication[]>([]);
   const [currentPasses, setCurrentPasses] = useState<IssuedPass[]>([]);
@@ -161,7 +167,7 @@ export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser })
           <button
             onClick={() => {
               setSubmittedAppNumber(null);
-              setApplicationMode('choose');
+              setApplicationMode(isPublicApplicant ? 'exemption' : 'choose');
               setActiveTab('apply');
             }}
             className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl transition-colors text-left ${
@@ -171,27 +177,29 @@ export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser })
             }`}
           >
             <PlusCircle className="w-4 h-4 text-[#B99A62]" />
-            <span>New Application</span>
+            <span>{isPublicApplicant ? 'Apply for Exemption' : 'New Application'}</span>
           </button>
 
-          <button
-            onClick={() => setActiveTab('applications')}
-            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-colors text-left ${
-              activeTab === 'applications'
-                ? 'bg-[#14243A] text-white font-semibold shadow-xs'
-                : 'text-[#64748B] hover:text-[#14243A] hover:bg-[#F7F7F3]'
-            }`}
-          >
-            <div className="flex items-center gap-2.5">
-              <FileText className="w-4 h-4" />
-              <span>Journey Applications</span>
-            </div>
-            {pendingApps.length > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#B99A62] text-[#0C1728]">
-                {pendingApps.length}
-              </span>
-            )}
-          </button>
+          {!isPublicApplicant && (
+            <button
+              onClick={() => setActiveTab('applications')}
+              className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-colors text-left ${
+                activeTab === 'applications'
+                  ? 'bg-[#14243A] text-white font-semibold shadow-xs'
+                  : 'text-[#64748B] hover:text-[#14243A] hover:bg-[#F7F7F3]'
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <FileText className="w-4 h-4" />
+                <span>Journey Applications</span>
+              </div>
+              {pendingApps.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#B99A62] text-[#0C1728]">
+                  {pendingApps.length}
+                </span>
+              )}
+            </button>
+          )}
 
           <button
             onClick={() => setActiveTab('exemption-apps')}
@@ -203,7 +211,7 @@ export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser })
           >
             <div className="flex items-center gap-2.5">
               <ShieldCheck className="w-4 h-4 text-[#B99A62]" />
-              <span>Long-Term Applications</span>
+              <span>{isPublicApplicant ? 'My Applications' : 'Long-Term Applications'}</span>
             </div>
             {exemptionApps.filter((a) => a.status === 'NEEDS_INFORMATION').length > 0 && (
               <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-400 text-[#0C1728]">
@@ -212,24 +220,26 @@ export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser })
             )}
           </button>
 
-          <button
-            onClick={() => setActiveTab('passes')}
-            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-colors text-left ${
-              activeTab === 'passes'
-                ? 'bg-[#14243A] text-white font-semibold shadow-xs'
-                : 'text-[#64748B] hover:text-[#14243A] hover:bg-[#F7F7F3]'
-            }`}
-          >
-            <div className="flex items-center gap-2.5">
-              <QrCode className="w-4 h-4" />
-              <span>Journey Passes</span>
-            </div>
-            {currentPasses.length > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                {currentPasses.length}
-              </span>
-            )}
-          </button>
+          {!isPublicApplicant && (
+            <button
+              onClick={() => setActiveTab('passes')}
+              className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-colors text-left ${
+                activeTab === 'passes'
+                  ? 'bg-[#14243A] text-white font-semibold shadow-xs'
+                  : 'text-[#64748B] hover:text-[#14243A] hover:bg-[#F7F7F3]'
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <QrCode className="w-4 h-4" />
+                <span>Journey Passes</span>
+              </div>
+              {currentPasses.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                  {currentPasses.length}
+                </span>
+              )}
+            </button>
+          )}
 
           <button
             onClick={() => setActiveTab('credentials')}
@@ -250,17 +260,19 @@ export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser })
             )}
           </button>
 
-          <button
-            onClick={() => setActiveTab('history')}
-            className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl transition-colors text-left ${
-              activeTab === 'history'
-                ? 'bg-[#14243A] text-white font-semibold shadow-xs'
-                : 'text-[#64748B] hover:text-[#14243A] hover:bg-[#F7F7F3]'
-            }`}
-          >
-            <History className="w-4 h-4" />
-            <span>Pass History</span>
-          </button>
+          {!isPublicApplicant && (
+            <button
+              onClick={() => setActiveTab('history')}
+              className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl transition-colors text-left ${
+                activeTab === 'history'
+                  ? 'bg-[#14243A] text-white font-semibold shadow-xs'
+                  : 'text-[#64748B] hover:text-[#14243A] hover:bg-[#F7F7F3]'
+              }`}
+            >
+              <History className="w-4 h-4" />
+              <span>Pass History</span>
+            </button>
+          )}
 
           <button
             onClick={() => setActiveTab('profile')}
@@ -285,25 +297,28 @@ export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser })
             <div className="bg-[#14243A] text-white rounded-2xl p-6 sm:p-8 border border-[#0C1728] shadow-card flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div className="space-y-1">
                 <span className="text-xs font-semibold text-[#B99A62]">
-                  Personnel Service Dashboard
+                  {isPublicApplicant ? 'Public Exemption Applicant Portal' : 'Personnel Service Dashboard'}
                 </span>
                 <h2 className="text-2xl font-bold tracking-tight">
-                  Welcome, {currentUser.rank} {currentUser.full_name?.split(' ')[1] || currentUser.full_name}
+                  Welcome, {isPublicApplicant ? currentUser.full_name : `${currentUser.rank} ${currentUser.full_name?.split(' ')[1] || currentUser.full_name}`}
                 </h2>
                 <p className="text-xs text-[#94A3B8]">
-                  Manage and monitor your digital movement passes and transit authorizations.
+                  {isPublicApplicant
+                    ? 'Apply for long-term toll exemption credentials with supporting documents and track Central Admin decisions.'
+                    : 'Manage and monitor your digital movement passes and transit authorizations.'}
                 </p>
               </div>
 
               <button
                 onClick={() => {
                   setSubmittedAppNumber(null);
+                  setApplicationMode(isPublicApplicant ? 'exemption' : 'choose');
                   setActiveTab('apply');
                 }}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold bg-[#B99A62] text-[#0C1728] hover:bg-[#CEB482] transition-colors shadow-xs shrink-0"
               >
                 <PlusCircle className="w-4 h-4" />
-                <span>Apply for Pass</span>
+                <span>{isPublicApplicant ? 'Apply for Exemption' : 'Apply for Pass'}</span>
               </button>
             </div>
 

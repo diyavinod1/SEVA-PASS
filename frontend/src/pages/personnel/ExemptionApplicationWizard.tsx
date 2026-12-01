@@ -37,6 +37,7 @@ export const ExemptionApplicationWizard: React.FC<ExemptionApplicationWizardProp
   const [email, setEmail] = useState(currentUser.email || '');
   const [address, setAddress] = useState('');
   const [identityRef, setIdentityRef] = useState(currentUser.service_number || '');
+  const [eligibilityStatement, setEligibilityStatement] = useState('');
 
   const [draftAppId, setDraftAppId] = useState<string | null>(null);
   const [draftAppNumber, setDraftAppNumber] = useState<string | null>(null);
@@ -78,8 +79,8 @@ export const ExemptionApplicationWizard: React.FC<ExemptionApplicationWizardProp
 
   const handleNextFromStep2 = async () => {
     setErrorMsg(null);
-    if (!fullName.trim() || !phone.trim() || !email.trim() || !identityRef.trim()) {
-      setErrorMsg('Full name, contact phone, email, and identity reference are required.');
+    if (!fullName.trim() || !phone.trim() || !email.trim() || !identityRef.trim() || !eligibilityStatement.trim()) {
+      setErrorMsg('Full name, contact phone, email, identity reference, and eligibility explanation are required.');
       return;
     }
 
@@ -93,6 +94,9 @@ export const ExemptionApplicationWizard: React.FC<ExemptionApplicationWizardProp
           contact_email: email.trim(),
           residential_address: address.trim(),
           identity_reference: identityRef.trim(),
+          additional_details: {
+            eligibility_statement: eligibilityStatement.trim()
+          },
           submit_immediately: false
         });
         setDraftAppId(res.application_id);
@@ -373,6 +377,20 @@ export const ExemptionApplicationWizard: React.FC<ExemptionApplicationWizardProp
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 placeholder="Official or residential address where required by category rules"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1] text-xs bg-[#F7F7F3]"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-[#14243A] block mb-1">
+                Why Are You Eligible for Toll Exemption? *
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={eligibilityStatement}
+                onChange={(e) => setEligibilityStatement(e.target.value)}
+                placeholder="Clearly explain why you qualify under this exemption category (e.g., official award, disability vehicle adaptation, emergency vehicle deployment, or statutory order). Central Admin will review this along with your documents."
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1] text-xs bg-[#F7F7F3]"
               />
             </div>
