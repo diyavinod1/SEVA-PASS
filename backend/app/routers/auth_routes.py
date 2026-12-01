@@ -317,7 +317,7 @@ def register_public_applicant(req: ApplicantRegisterRequest, request: Request):
         INSERT INTO profiles
         (id, username, email, password_hash, full_name, service_category, service_number, rank, phone,
          role, account_type, assigned_department_id, status, must_change_password, is_active, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, 'Public / Exemption Applicant', ?, 'Applicant', ?, 'PERSONNEL', 'applicant', NULL, 'active', FALSE, TRUE, ?, ?)
+        VALUES (?, ?, ?, ?, ?, 'Public / Exemption Applicant', ?, 'Applicant', ?, 'PERSONNEL', 'personnel', NULL, 'active', FALSE, TRUE, ?, ?)
     """, (
         user_id,
         username,
