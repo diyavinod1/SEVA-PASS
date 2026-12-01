@@ -126,11 +126,17 @@ def verify_pass_publicly(
     embedded_credential = None
 
     # Step 1: Parse QR payload if provided
+    is_long_term_credential = False
     if req.qr_payload:
         raw_payload = req.qr_payload.strip()
         try:
             parsed = json.loads(raw_payload)
             if isinstance(parsed, dict):
+                # Support Long-Term Exemption Credential compact QR {"t":"ltc","c":...,"k":...,"s":...}
+                if parsed.get("t") == "ltc" or "credential_code" in parsed or parsed.get("credential_type") == "LONG_TERM_EXEMPTION":
+                    is_long_term_credential = True
+                    if "c" in parsed and "credential_code" not in parsed:
+                        parsed["credential_code"] = parsed["c"]
                 # Support both full JSON credentials and compact QR payloads {"p", "k", "s"}
                 if "p" in parsed and "pass_code" not in parsed:
                     parsed["pass_code"] = parsed["p"]
@@ -148,9 +154,14 @@ def verify_pass_publicly(
                     else:
                         parsed["signature"] = sig_val
                 embedded_credential = parsed
-                pass_code_to_check = parsed.get("pass_code") or parsed.get("payload", {}).get("pass_code")
+                pass_code_to_check = (
+                    parsed.get("credential_code")
+                    or parsed.get("pass_code")
+                    or parsed.get("payload", {}).get("credential_code")
+                    or parsed.get("payload", {}).get("pass_code")
+                )
         except Exception:
-            # Maybe the QR just encoded the raw pass_code string
+            # Maybe the QR just encoded the raw pass_code/credential_code string
             pass_code_to_check = raw_payload
 
     if not pass_code_to_check and req.pass_code:
@@ -158,6 +169,186 @@ def verify_pass_publicly(
 
     if not pass_code_to_check:
         return record_and_return("INVALID", "No pass identifier or QR payload was provided.")
+
+    if pass_code_to_check.upper().startswith("SEVA-LTC-"):
+        is_long_term_credential = True
+
+    if is_long_term_credential:
+        cursor.execute("""
+            SELECT ltc.*, ec.name AS category_name, ec.code AS category_code, ec.rule_reference,
+                   ea.status AS application_status,
+                   cr.revocation_reason, cr.revocation_category, cr.revoked_at
+            FROM long_term_credentials ltc
+            JOIN exemption_categories ec ON ltc.category_id = ec.id
+            JOIN exemption_applications ea ON ltc.application_id = ea.id
+            LEFT JOIN credential_revocations cr ON ltc.id = cr.credential_id
+            WHERE UPPER(ltc.credential_code) = ?
+        """, (pass_code_to_check.upper(),))
+        ltc_row = cursor.fetchone()
+        if not ltc_row:
+            return record_and_return("NOT FOUND", f"Long-term credential '{pass_code_to_check}' was not found in the SEVA PASS registry.")
+
+        cred = dict(ltc_row)
+        checks["pass_found"] = True
+
+        # Check key_id
+        if embedded_credential and isinstance(embedded_credential, dict):
+            cred_key_id = embedded_credential.get("key_id")
+            if cred_key_id and cred_key_id != cred["key_id"]:
+                return record_and_return(
+                    "INVALID",
+                    f"Untrusted cryptographic authority: credential key_id '{cred_key_id}' does not match registered signing key '{cred['key_id']}'.",
+                    pass_id=cred["id"],
+                    pass_code=cred["credential_code"],
+                )
+
+        # Verify Ed25519 signature
+        sig_to_verify = cred["signature_hex"]
+        canonical_json = cred["canonical_payload_json"]
+        if embedded_credential and isinstance(embedded_credential, dict):
+            if "signature" in embedded_credential:
+                sig_to_verify = embedded_credential["signature"]
+            if "payload" in embedded_credential:
+                canonical_json = signer.canonicalize_payload(embedded_credential["payload"])
+
+        if not isinstance(sig_to_verify, str) or len(sig_to_verify) != 128:
+            return record_and_return(
+                "INVALID",
+                "Malformed signature encoding: Ed25519 signature must be exactly 128 hexadecimal characters.",
+                pass_id=cred["id"],
+                pass_code=cred["credential_code"],
+            )
+        try:
+            bytes.fromhex(sig_to_verify)
+        except ValueError:
+            return record_and_return(
+                "INVALID",
+                "Malformed signature encoding: signature is not valid hexadecimal representation.",
+                pass_id=cred["id"],
+                pass_code=cred["credential_code"],
+            )
+
+        if not signer.verify_payload_signature(canonical_json, sig_to_verify):
+            return record_and_return(
+                "INVALID",
+                "Cryptographic signature check failed. Credential payload has been altered or signed by an unauthorized key.",
+                pass_id=cred["id"],
+                pass_code=cred["credential_code"],
+            )
+        checks["signature_valid"] = True
+
+        # Verify authoritative DB record & approved application linkage
+        try:
+            signed_fields = json.loads(canonical_json)
+        except Exception:
+            signed_fields = {}
+
+        if cred.get("application_status") != "APPROVED":
+            return record_and_return(
+                "INVALID",
+                "Credential is not linked to an approved exemption application.",
+                pass_id=cred["id"],
+                pass_code=cred["credential_code"],
+            )
+
+        if signed_fields.get("credential_code") != cred["credential_code"] or signed_fields.get("category_code") != cred["category_code"]:
+            return record_and_return(
+                "INVALID",
+                "Cryptographic integrity violation: signed credential metadata diverges from registry.",
+                pass_id=cred["id"],
+                pass_code=cred["credential_code"],
+            )
+
+        def _parse_dt(val: Any) -> Optional[datetime]:
+            if val is None:
+                return None
+            if isinstance(val, datetime):
+                return val.astimezone(timezone.utc) if val.tzinfo else val.replace(tzinfo=timezone.utc)
+            try:
+                dt = datetime.fromisoformat(str(val).strip().replace("Z", "+00:00"))
+                return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+            except ValueError:
+                return None
+
+        dt_s_from = _parse_dt(signed_fields.get("valid_from"))
+        dt_db_from = _parse_dt(cred["valid_from"])
+        dt_s_until = _parse_dt(signed_fields.get("valid_until"))
+        dt_db_until = _parse_dt(cred["valid_until"])
+        if not dt_s_from or not dt_db_from or dt_s_from != dt_db_from or not dt_s_until or not dt_db_until or dt_s_until != dt_db_until:
+            return record_and_return(
+                "INVALID",
+                "Cryptographic integrity violation: signed validity window diverges from registry.",
+                pass_id=cred["id"],
+                pass_code=cred["credential_code"],
+            )
+
+        # Check Revocation
+        if cred["status"] == "revoked" or cred.get("revoked_at"):
+            checks["not_revoked"] = False
+            rev_reason = cred.get("revocation_reason") or "Administratively revoked"
+            return record_and_return(
+                "REVOKED",
+                f"This long-term credential has been officially revoked. Reason: {rev_reason}",
+                pass_data={
+                    "credential_type": "LONG_TERM_EXEMPTION",
+                    "pass_code": cred["credential_code"],
+                    "credential_code": cred["credential_code"],
+                    "category_name": cred["category_name"],
+                    "category_code": cred["category_code"],
+                    "department_name": cred["issuing_authority_name"],
+                    "revoked_at": cred.get("revoked_at").isoformat() if hasattr(cred.get("revoked_at"), "isoformat") else cred.get("revoked_at"),
+                    "revocation_reason": rev_reason,
+                },
+                pass_id=cred["id"],
+                pass_code=cred["credential_code"],
+            )
+        checks["not_revoked"] = True
+
+        # Check Validity Window
+        if dt_db_from > now or dt_db_until < now or cred["status"] == "expired":
+            checks["not_expired"] = False
+            return record_and_return(
+                "EXPIRED",
+                f"Credential validity expired on {dt_db_until.strftime('%d %b %Y, %H:%M UTC')}.",
+                pass_data={
+                    "credential_type": "LONG_TERM_EXEMPTION",
+                    "pass_code": cred["credential_code"],
+                    "credential_code": cred["credential_code"],
+                    "category_name": cred["category_name"],
+                    "category_code": cred["category_code"],
+                    "department_name": cred["issuing_authority_name"],
+                    "valid_from": dt_db_from.isoformat(),
+                    "valid_until": dt_db_until.isoformat(),
+                },
+                pass_id=cred["id"],
+                pass_code=cred["credential_code"],
+            )
+        checks["not_expired"] = True
+        checks["statutory_basis_established"] = bool(cred.get("rule_reference"))
+
+        # Return minimal verification details (NO applicant PII or document data)
+        return record_and_return(
+            "VALID",
+            "Long-term exemption credential signature verified and current status is active.",
+            pass_data={
+                "credential_type": "LONG_TERM_EXEMPTION",
+                "pass_code": cred["credential_code"],
+                "credential_code": cred["credential_code"],
+                "category_name": cred["category_name"],
+                "category_code": cred["category_code"],
+                "department_name": cred["issuing_authority_name"],
+                "issuing_authority": cred["issuing_authority_name"],
+                "validity_policy": cred["validity_policy"],
+                "valid_from": dt_db_from.isoformat(),
+                "valid_until": dt_db_until.isoformat(),
+                "eligibility_basis": cred["rule_reference"],
+                "signature_algorithm": cred["signature_algorithm"],
+                "key_id": cred["key_id"],
+                "issued_at": cred["issued_at"].isoformat() if hasattr(cred["issued_at"], "isoformat") else cred["issued_at"],
+            },
+            pass_id=cred["id"],
+            pass_code=cred["credential_code"],
+        )
 
     # Step 2: Fetch pass record from database
     cursor.execute("""

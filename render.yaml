@@ -31,6 +31,8 @@ services:
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: seva-exemption-docs
       - key: DATABASE_URL
         sync: false
 

@@ -19,7 +19,15 @@ import {
   Search,
   Filter
 } from 'lucide-react';
-import { UserProfile, PassApplication, IssuedPass, DepartmentOverviewStats } from '../../types';
+import {
+  UserProfile,
+  PassApplication,
+  IssuedPass,
+  DepartmentOverviewStats,
+  ExemptionApplication,
+  ExemptionCategory,
+  LongTermCredential
+} from '../../types';
 import { api } from '../../services/api';
 import { DigitalPassCard } from '../../components/DigitalPassCard';
 
@@ -28,13 +36,29 @@ interface DepartmentHeadPortalProps {
 }
 
 export const DepartmentHeadPortal: React.FC<DepartmentHeadPortalProps> = ({ currentUser }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'pending' | 'approved' | 'rejected' | 'passes' | 'personnel' | 'activity'>('overview');
+  const [activeTab, setActiveTab] = useState<
+    'overview' | 'pending' | 'approved' | 'rejected' | 'passes' | 'exemption-review' | 'personnel' | 'activity'
+  >('overview');
   const [stats, setStats] = useState<DepartmentOverviewStats | null>(null);
   const [applications, setApplications] = useState<PassApplication[]>([]);
   const [issuedPasses, setIssuedPasses] = useState<IssuedPass[]>([]);
+  const [exemptionApps, setExemptionApps] = useState<ExemptionApplication[]>([]);
+  const [exemptionCategories, setExemptionCategories] = useState<ExemptionCategory[]>([]);
+  const [exemptionCredentials, setExemptionCredentials] = useState<LongTermCredential[]>([]);
+  const [exStatusFilter, setExStatusFilter] = useState<string>('ALL');
+  const [exCatFilter, setExCatFilter] = useState<string>('all');
   const [personnelList, setPersonnelList] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+
+  // Exemption Review Modal State
+  const [selectedExApp, setSelectedExApp] = useState<ExemptionApplication | null>(null);
+  const [exAction, setExAction] = useState<'under_review' | 'request_info' | 'approve' | 'reject' | null>(null);
+  const [exReason, setExReason] = useState('');
+  const [exComment, setExComment] = useState('');
+  const [isExSubmitting, setIsExSubmitting] = useState(false);
+  const [exError, setExError] = useState<string | null>(null);
+  const [docError, setDocError] = useState<string | null>(null);
 
   // Review Modal State
   const [selectedApp, setSelectedApp] = useState<PassApplication | null>(null);
@@ -53,15 +77,21 @@ export const DepartmentHeadPortal: React.FC<DepartmentHeadPortalProps> = ({ curr
   const loadDepartmentData = async () => {
     setIsLoading(true);
     try {
-      const [overviewRes, appsRes, passesRes] = await Promise.all([
+      const [overviewRes, appsRes, passesRes, exAppsRes, exCatsRes, exCredsRes] = await Promise.allSettled([
         api.getDepartmentOverviewStats(),
         api.getDepartmentApplications(),
-        api.getAllIssuedPasses()
+        api.getAllIssuedPasses(),
+        api.getExemptionReviewQueue(),
+        api.getAllExemptionCategories(),
+        api.listAllCredentials()
       ]);
 
-      setStats(overviewRes);
-      setApplications(appsRes.applications || []);
-      setIssuedPasses(passesRes.passes || []);
+      if (overviewRes.status === 'fulfilled') setStats(overviewRes.value);
+      if (appsRes.status === 'fulfilled') setApplications(appsRes.value.applications || []);
+      if (passesRes.status === 'fulfilled') setIssuedPasses(passesRes.value.passes || []);
+      if (exAppsRes.status === 'fulfilled') setExemptionApps(exAppsRes.value.applications || []);
+      if (exCatsRes.status === 'fulfilled') setExemptionCategories(exCatsRes.value.categories || []);
+      if (exCredsRes.status === 'fulfilled') setExemptionCredentials(exCredsRes.value.credentials || []);
 
       if (currentUser.assigned_department_id) {
         const [persRes, auditRes] = await Promise.all([
@@ -257,6 +287,25 @@ export const DepartmentHeadPortal: React.FC<DepartmentHeadPortalProps> = ({ curr
               <span>Issued Passes</span>
             </div>
             <span className="text-[11px] text-[#64748B] font-mono">{issuedPasses.length}</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('exemption-review')}
+            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-colors text-left ${
+              activeTab === 'exemption-review'
+                ? 'bg-[#14243A] text-white font-semibold shadow-xs'
+                : 'text-[#64748B] hover:text-[#14243A] hover:bg-[#F7F7F3]'
+            }`}
+          >
+            <div className="flex items-center gap-2.5">
+              <ShieldCheck className="w-4 h-4 text-[#B99A62]" />
+              <span>Long-Term Exemptions</span>
+            </div>
+            {exemptionApps.filter((a) => a.status === 'SUBMITTED' || a.status === 'UNDER_REVIEW').length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#B99A62] text-[#0C1728]">
+                {exemptionApps.filter((a) => a.status === 'SUBMITTED' || a.status === 'UNDER_REVIEW').length}
+              </span>
+            )}
           </button>
 
           <button
@@ -720,6 +769,244 @@ export const DepartmentHeadPortal: React.FC<DepartmentHeadPortalProps> = ({ curr
           </div>
         )}
 
+        {/* LONG-TERM EXEMPTIONS REVIEW TAB */}
+        {activeTab === 'exemption-review' && (
+          <div className="space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-base text-[#14243A]">
+                  Long-Term Exemption Applications Queue
+                </h3>
+                <p className="text-xs text-[#64748B]">
+                  Review applications and private supporting documents for categories assigned to your authority.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <select
+                  value={exCatFilter}
+                  onChange={(e) => setExCatFilter(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl border border-[#CBD5E1] bg-white"
+                >
+                  <option value="all">All Assigned Categories</option>
+                  {exemptionCategories.map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+                <select
+                  value={exStatusFilter}
+                  onChange={(e) => setExStatusFilter(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl border border-[#CBD5E1] bg-white"
+                >
+                  <option value="ALL">All Statuses</option>
+                  <option value="SUBMITTED">Submitted</option>
+                  <option value="UNDER_REVIEW">Under Review</option>
+                  <option value="NEEDS_INFORMATION">Needs Info</option>
+                  <option value="APPROVED">Approved</option>
+                  <option value="REJECTED">Rejected</option>
+                </select>
+              </div>
+            </div>
+
+            {docError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+                {docError}
+              </div>
+            )}
+
+            {exemptionApps.filter(
+              (a) =>
+                (exStatusFilter === 'ALL' || a.status === exStatusFilter) &&
+                (exCatFilter === 'all' || a.category_id === exCatFilter)
+            ).length === 0 ? (
+              <div className="bg-white rounded-2xl border border-[#CBD5E1] p-8 text-center text-xs text-[#64748B]">
+                No long-term exemption applications assigned to your reviewing authority match this filter.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {exemptionApps
+                  .filter(
+                    (a) =>
+                      (exStatusFilter === 'ALL' || a.status === exStatusFilter) &&
+                      (exCatFilter === 'all' || a.category_id === exCatFilter)
+                  )
+                  .map((app) => (
+                    <div key={app.id} className="bg-white rounded-2xl border border-[#CBD5E1] p-5 shadow-subtle space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="font-mono text-xs font-bold text-[#14243A]">{app.application_number}</span>
+                          <span className="ml-2 text-xs font-semibold text-[#B99A62]">{app.category_name}</span>
+                        </div>
+                        <span
+                          className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full ${
+                            app.status === 'APPROVED'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : app.status === 'REJECTED'
+                              ? 'bg-red-100 text-red-800'
+                              : app.status === 'NEEDS_INFORMATION'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-blue-100 text-blue-800'
+                          }`}
+                        >
+                          {app.status}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                        <div>
+                          <span className="text-[10px] uppercase font-semibold text-[#64748B] block">Applicant</span>
+                          <span className="font-semibold text-[#14243A]">{app.applicant_full_name}</span>
+                          <span className="block text-[11px] text-[#64748B]">{app.contact_phone} • {app.contact_email}</span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] uppercase font-semibold text-[#64748B] block">Identity Reference</span>
+                          <span className="font-mono text-[#14243A]">{app.identity_reference}</span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] uppercase font-semibold text-[#64748B] block">Rule Reference</span>
+                          <span className="text-[#475569]">{app.rule_reference}</span>
+                        </div>
+                      </div>
+
+                      {app.applicant_response && (
+                        <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900">
+                          <strong>Applicant Clarification:</strong> {app.applicant_response}
+                        </div>
+                      )}
+
+                      {/* Private Supporting Documents */}
+                      <div className="p-3 rounded-xl bg-[#F7F7F3] border border-[#E2E8F0] space-y-2">
+                        <span className="text-[10px] uppercase font-semibold text-[#64748B] block">
+                          Supporting Documents ({app.documents?.length || 0})
+                        </span>
+                        {(!app.documents || app.documents.length === 0) ? (
+                          <span className="text-xs text-[#64748B]">No documents attached.</span>
+                        ) : (
+                          <div className="flex flex-wrap gap-2">
+                            {app.documents.map((doc) => (
+                              <button
+                                key={doc.id}
+                                type="button"
+                                onClick={async () => {
+                                  setDocError(null);
+                                  try {
+                                    const blobUrl = await api.fetchPrivateDocumentBlobUrl(app.id, doc.id);
+                                    window.open(blobUrl, '_blank', 'noopener,noreferrer');
+                                  } catch (err: any) {
+                                    setDocError(err.message || 'Unable to open protected document.');
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#CBD5E1] hover:border-[#B99A62] text-xs font-medium text-[#14243A]"
+                              >
+                                <FileText className="w-3.5 h-3.5 text-[#B99A62]" />
+                                <span>{doc.document_label}: {doc.original_filename}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Reviewer Actions */}
+                      {app.status !== 'APPROVED' && app.status !== 'REJECTED' && (
+                        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                          {app.status === 'SUBMITTED' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.reviewExemptionApplication(app.id, { action: 'under_review' });
+                                await loadDepartmentData();
+                              }}
+                              className="px-3 py-1.5 rounded-xl border border-[#CBD5E1] text-xs font-semibold text-[#14243A]"
+                            >
+                              Mark Under Review
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedExApp(app);
+                              setExAction('request_info');
+                              setExReason('');
+                              setExComment('');
+                              setExError(null);
+                            }}
+                            className="px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-800"
+                          >
+                            Request Info
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedExApp(app);
+                              setExAction('reject');
+                              setExReason('');
+                              setExComment('');
+                              setExError(null);
+                            }}
+                            className="px-3 py-1.5 rounded-xl border border-red-300 bg-red-50 text-xs font-semibold text-red-700"
+                          >
+                            Reject
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedExApp(app);
+                              setExAction('approve');
+                              setExReason('');
+                              setExComment('');
+                              setExError(null);
+                            }}
+                            className="px-4 py-1.5 rounded-xl bg-[#14243A] text-white text-xs font-semibold hover:bg-[#0C1728]"
+                          >
+                            Approve & Issue Credential
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+              </div>
+            )}
+
+            {/* Issued Long-Term Credentials assigned to this authority */}
+            {exemptionCredentials.length > 0 && (
+              <div className="space-y-3 pt-4 border-t border-[#E2E8F0]">
+                <h4 className="font-bold text-sm text-[#14243A]">
+                  Issued Long-Term Credentials ({exemptionCredentials.length})
+                </h4>
+                <div className="space-y-2">
+                  {exemptionCredentials.map((cred) => (
+                    <div key={cred.id} className="bg-white rounded-xl border border-[#CBD5E1] p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div>
+                        <span className="font-mono font-bold text-[#14243A]">{cred.credential_code}</span>
+                        <span className="ml-2 text-[#64748B]">• {cred.applicant_name} ({cred.category_name})</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${cred.status === 'active' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
+                          {cred.status}
+                        </span>
+                        {cred.status === 'active' && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const reason = window.prompt(`Enter mandatory revocation reason for ${cred.credential_code}:`);
+                              if (reason && reason.trim().length >= 3) {
+                                await api.revokeCredential({ credential_id: cred.id, reason: reason.trim() });
+                                await loadDepartmentData();
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 font-semibold"
+                          >
+                            Revoke
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* TAB 7: ACTIVITY HISTORY */}
         {activeTab === 'activity' && (
           <div className="space-y-5">
@@ -930,6 +1217,97 @@ export const DepartmentHeadPortal: React.FC<DepartmentHeadPortalProps> = ({ curr
                   className="px-5 py-2.5 rounded-xl text-xs font-semibold bg-[#C44747] text-white hover:bg-red-800 disabled:opacity-50"
                 >
                   {isRevoking ? 'Revoking...' : 'Confirm Official Revocation'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* EXEMPTION REVIEW MODAL */}
+      {selectedExApp && exAction && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full border border-[#CBD5E1] shadow-elevated overflow-hidden">
+            <div className="bg-[#14243A] text-white px-6 py-4 flex items-center justify-between">
+              <h3 className="font-bold text-sm">
+                {exAction === 'approve'
+                  ? 'Approve & Issue Long-Term Credential'
+                  : exAction === 'request_info'
+                  ? 'Request Additional Information'
+                  : 'Reject Exemption Application'}
+              </h3>
+              <button onClick={() => { setSelectedExApp(null); setExAction(null); }} className="text-white/70 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 text-xs">
+              <div className="p-3 rounded-xl bg-[#F7F7F3] border border-[#E2E8F0]">
+                <span className="font-mono font-bold text-[#14243A] block">{selectedExApp.application_number}</span>
+                <span className="text-[#64748B]">{selectedExApp.applicant_full_name} • {selectedExApp.category_name}</span>
+              </div>
+
+              {exError && (
+                <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700">{exError}</div>
+              )}
+
+              {(exAction === 'request_info' || exAction === 'reject') && (
+                <div>
+                  <label className="font-semibold text-[#14243A] block mb-1">
+                    {exAction === 'request_info' ? 'Information Requested *' : 'Rejection Reason *'}
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={exReason}
+                    onChange={(e) => setExReason(e.target.value)}
+                    className="w-full p-3 rounded-xl border border-[#CBD5E1] bg-[#F7F7F3]"
+                    placeholder="Provide clear official details..."
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="font-semibold text-[#14243A] block mb-1">Reviewer Notes</label>
+                <textarea
+                  rows={2}
+                  value={exComment}
+                  onChange={(e) => setExComment(e.target.value)}
+                  className="w-full p-3 rounded-xl border border-[#CBD5E1] bg-[#F7F7F3]"
+                  placeholder="Optional administrative remarks..."
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => { setSelectedExApp(null); setExAction(null); }}
+                  className="px-4 py-2 rounded-xl text-[#64748B] font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isExSubmitting}
+                  onClick={async () => {
+                    setIsExSubmitting(true);
+                    setExError(null);
+                    try {
+                      await api.reviewExemptionApplication(selectedExApp.id, {
+                        action: exAction,
+                        info_request_reason: exAction === 'request_info' ? exReason : undefined,
+                        rejection_reason: exAction === 'reject' ? exReason : undefined,
+                        comment: exComment || undefined
+                      });
+                      setSelectedExApp(null);
+                      setExAction(null);
+                      await loadDepartmentData();
+                    } catch (err: any) {
+                      setExError(err.message || 'Review submission failed.');
+                    } finally {
+                      setIsExSubmitting(false);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#14243A] text-white font-semibold hover:bg-[#0C1728] disabled:opacity-50"
+                >
+                  {isExSubmitting ? 'Processing...' : 'Confirm Decision'}
                 </button>
               </div>
             </div>

@@ -28,6 +28,9 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
   const [departments, setDepartments] = useState<Array<{ id: string; name: string; code: string }>>([]);
   const [isLoadingDepartments, setIsLoadingDepartments] = useState(true);
 
+  // Registration Mode: 'applicant' (normal citizen / public exemption applicant) vs 'personnel' (military)
+  const [regMode, setRegMode] = useState<'applicant' | 'personnel'>('applicant');
+
   // Form State
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
@@ -79,7 +82,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
       return;
     }
 
-    if (!serviceNumber.trim()) {
+    if (regMode === 'personnel' && !serviceNumber.trim()) {
       setErrorMessage('Military service/personnel identifier is required.');
       return;
     }
@@ -87,22 +90,33 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
     setIsLoading(true);
 
     try {
-      const resp = await api.registerPersonnel({
-        full_name: fullName.trim(),
-        username: username.trim().toLowerCase(),
-        email: email.trim().toLowerCase(),
-        password,
-        confirm_password: confirmPassword,
-        service_category: serviceCategory,
-        service_number: serviceNumber.trim().toUpperCase(),
-        rank,
-        phone: phone.trim(),
-        assigned_department_id: assignedDepartmentId || undefined,
-        vehicle_registration_number: vehicleReg ? vehicleReg.trim().toUpperCase() : undefined,
-        vehicle_type: vehicleType
-      });
-
-      setSuccessMessage('Personnel account registered successfully! You may now sign in.');
+      if (regMode === 'applicant') {
+        await api.registerApplicant({
+          full_name: fullName.trim(),
+          username: username.trim().toLowerCase(),
+          email: email.trim().toLowerCase(),
+          phone: phone.trim(),
+          password,
+          confirm_password: confirmPassword
+        });
+        setSuccessMessage('Applicant account registered successfully! You may now sign in and apply for a Long-Term Exemption Credential.');
+      } else {
+        await api.registerPersonnel({
+          full_name: fullName.trim(),
+          username: username.trim().toLowerCase(),
+          email: email.trim().toLowerCase(),
+          password,
+          confirm_password: confirmPassword,
+          service_category: serviceCategory,
+          service_number: serviceNumber.trim().toUpperCase(),
+          rank,
+          phone: phone.trim(),
+          assigned_department_id: assignedDepartmentId || undefined,
+          vehicle_registration_number: vehicleReg ? vehicleReg.trim().toUpperCase() : undefined,
+          vehicle_type: vehicleType
+        });
+        setSuccessMessage('Personnel account registered successfully! You may now sign in.');
+      }
     } catch (err: any) {
       setErrorMessage(err.message || 'Registration failed. Please review your details.');
     } finally {
@@ -123,12 +137,42 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
               <ShieldCheck className="w-6 h-6 text-[#B99A62]" />
             </div>
             <h2 className="text-2xl font-bold tracking-tight text-[#14243A]">
-              Personnel Account Registration
+              Create SEVA PASS Account
             </h2>
             <p className="text-xs text-[#64748B]">
-              Register your verified military service details to apply for digital transit passes.
+              {regMode === 'applicant'
+                ? 'Register as a public exemption applicant to apply for a Long-Term Exemption Credential with supporting documents.'
+                : 'Register your verified military service details to apply for digital transit passes.'}
             </p>
           </div>
+
+          {/* Account Type Toggle */}
+          {!successMessage && (
+            <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#F7F7F3] border border-[#CBD5E1] text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => { setRegMode('applicant'); setErrorMessage(null); }}
+                className={`py-2 px-3 rounded-lg transition-colors ${
+                  regMode === 'applicant'
+                    ? 'bg-[#14243A] text-white shadow-xs'
+                    : 'text-[#64748B] hover:text-[#14243A]'
+                }`}
+              >
+                Public / Exemption Applicant
+              </button>
+              <button
+                type="button"
+                onClick={() => { setRegMode('personnel'); setErrorMessage(null); }}
+                className={`py-2 px-3 rounded-lg transition-colors ${
+                  regMode === 'personnel'
+                    ? 'bg-[#14243A] text-white shadow-xs'
+                    : 'text-[#64748B] hover:text-[#14243A]'
+                }`}
+              >
+                Military Personnel
+              </button>
+            </div>
+          )}
 
           {/* Feedback Alerts */}
           {errorMessage && (
@@ -214,7 +258,8 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                 </div>
               </div>
 
-              {/* Service & Military Identifier Section */}
+              {/* Service & Military Identifier Section (Military Personnel only) */}
+              {regMode === 'personnel' && (
               <div className="pt-2 border-t border-[#E2E8F0]">
                 <h4 className="text-xs font-semibold uppercase tracking-wider text-[#64748B] mb-3">
                   Service Credentials & Command
@@ -243,7 +288,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                     </label>
                     <input
                       type="text"
-                      required
+                      required={regMode === 'personnel'}
                       placeholder="e.g. IC-72418M"
                       value={serviceNumber}
                       onChange={(e) => setServiceNumber(e.target.value.toUpperCase())}
@@ -257,7 +302,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                     </label>
                     <input
                       type="text"
-                      required
+                      required={regMode === 'personnel'}
                       placeholder="e.g. Major"
                       value={rank}
                       onChange={(e) => setRank(e.target.value)}
@@ -284,6 +329,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                   </select>
                 </div>
               </div>
+              )}
 
               {/* Password Section */}
               <div className="pt-2 border-t border-[#E2E8F0]">

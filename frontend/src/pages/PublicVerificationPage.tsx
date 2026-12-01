@@ -49,7 +49,7 @@ export const PublicVerificationPage: React.FC<PublicVerificationPageProps> = ({
       if (!extractedCode && initialScanPayload.qr_payload) {
         try {
           const parsed = JSON.parse(initialScanPayload.qr_payload);
-          extractedCode = parsed?.pass_code || parsed?.p || parsed?.payload?.pass_code || '';
+          extractedCode = parsed?.pass_code || parsed?.credential_code || parsed?.p || parsed?.c || parsed?.payload?.pass_code || '';
         } catch {
           extractedCode = initialScanPayload.qr_payload;
         }
@@ -379,53 +379,86 @@ export const PublicVerificationPage: React.FC<PublicVerificationPageProps> = ({
             <div className="bg-white rounded-2xl border border-[#CBD5E1] shadow-card p-6 sm:p-8 space-y-6">
               <div className="flex items-center justify-between pb-4 border-b border-[#E2E8F0]">
                 <div>
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-                    Verified Record
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#B99A62]">
+                    {verificationResult.pass_data.credential_type === 'LONG_TERM_EXEMPTION'
+                      ? 'Long-Term Exemption Credential'
+                      : 'Journey Authorisation Pass'}
                   </span>
                   <h3 className="font-mono text-base font-bold text-[#14243A]">
-                    {verificationResult.pass_data.pass_code}
+                    {verificationResult.pass_data.credential_code || verificationResult.pass_data.pass_code}
                   </h3>
                 </div>
                 <div className="text-right">
                   <span className="text-[11px] text-[#64748B] block">Issuing Authority</span>
                   <span className="text-xs font-semibold text-[#14243A]">
-                    {verificationResult.pass_data.department_name}
+                    {verificationResult.pass_data.issuing_authority || verificationResult.pass_data.department_name}
                   </span>
                 </div>
               </div>
 
-              {/* Vehicle & Movement Corridor */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="p-4 rounded-xl bg-[#F7F7F3] border border-[#E2E8F0] space-y-1">
-                  <p className="text-[10px] uppercase font-semibold text-[#64748B]">
-                    Authorised Vehicle
-                  </p>
-                  <p className="font-mono text-sm font-bold text-[#14243A]">
-                    {verificationResult.pass_data.vehicle_registration || verificationResult.pass_data.authorized_vehicle}
-                  </p>
-                  {verificationResult.pass_data.vehicle_type && (
-                    <p className="text-[11px] text-[#64748B]">
-                      {verificationResult.pass_data.vehicle_type}
-                    </p>
-                  )}
-                </div>
-
-                <div className="p-4 rounded-xl bg-[#F7F7F3] border border-[#E2E8F0] space-y-1">
-                  <p className="text-[10px] uppercase font-semibold text-[#64748B]">
-                    Movement Corridor
-                  </p>
-                  <div className="flex items-center gap-2 text-xs font-medium text-[#14243A] pt-0.5">
-                    <span className="truncate">{verificationResult.pass_data.journey_origin || 'Origin'}</span>
-                    <ArrowRight className="w-3.5 h-3.5 text-[#B99A62] shrink-0" />
-                    <span className="truncate">{verificationResult.pass_data.journey_destination || 'Destination'}</span>
+              {verificationResult.pass_data.credential_type === 'LONG_TERM_EXEMPTION' ? (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="p-4 rounded-xl bg-[#F7F7F3] border border-[#E2E8F0] space-y-1">
+                      <p className="text-[10px] uppercase font-semibold text-[#64748B]">
+                        Exemption Category
+                      </p>
+                      <p className="text-sm font-bold text-[#14243A]">
+                        {verificationResult.pass_data.category_name}
+                      </p>
+                      {verificationResult.pass_data.category_code && (
+                        <p className="font-mono text-[11px] text-[#64748B]">
+                          {verificationResult.pass_data.category_code}
+                        </p>
+                      )}
+                    </div>
+                    <div className="p-4 rounded-xl bg-[#F7F7F3] border border-[#E2E8F0] space-y-1">
+                      <p className="text-[10px] uppercase font-semibold text-[#64748B]">
+                        Validity Policy
+                      </p>
+                      <p className="text-xs font-semibold text-[#14243A] pt-0.5">
+                        {verificationResult.pass_data.validity_policy || 'Authority Configured'}
+                      </p>
+                    </div>
                   </div>
-                  {verificationResult.pass_data.journey_purpose && (
-                    <p className="text-[11px] text-[#64748B] truncate">
-                      {verificationResult.pass_data.journey_purpose}
-                    </p>
-                  )}
+                  <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-[11px] text-blue-900">
+                    QR verification confirms the Ed25519 signature and current recorded status of this issued credential. Legal toll exemption remains governed by applicable statutory rules and authority conditions.
+                  </div>
                 </div>
-              </div>
+              ) : (
+                /* Vehicle & Movement Corridor */
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="p-4 rounded-xl bg-[#F7F7F3] border border-[#E2E8F0] space-y-1">
+                    <p className="text-[10px] uppercase font-semibold text-[#64748B]">
+                      Authorised Vehicle
+                    </p>
+                    <p className="font-mono text-sm font-bold text-[#14243A]">
+                      {verificationResult.pass_data.vehicle_registration || verificationResult.pass_data.authorized_vehicle}
+                    </p>
+                    {verificationResult.pass_data.vehicle_type && (
+                      <p className="text-[11px] text-[#64748B]">
+                        {verificationResult.pass_data.vehicle_type}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-[#F7F7F3] border border-[#E2E8F0] space-y-1">
+                    <p className="text-[10px] uppercase font-semibold text-[#64748B]">
+                      Movement Corridor
+                    </p>
+                    <div className="flex items-center gap-2 text-xs font-medium text-[#14243A] pt-0.5">
+                      <span className="truncate">{verificationResult.pass_data.journey_origin || 'Origin'}</span>
+                      <ArrowRight className="w-3.5 h-3.5 text-[#B99A62] shrink-0" />
+                      <span className="truncate">{verificationResult.pass_data.journey_destination || 'Destination'}</span>
+                    </div>
+                    {verificationResult.pass_data.journey_purpose && (
+                      <p className="text-[11px] text-[#64748B] truncate">
+                        {verificationResult.pass_data.journey_purpose}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Validity Window */}
               {verificationResult.pass_data.valid_from && verificationResult.pass_data.valid_until && (

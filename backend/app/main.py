@@ -12,7 +12,10 @@ from app.routers import (
     passes_routes,
     verification_routes,
     stats_routes,
-    audit_routes
+    audit_routes,
+    exemption_categories_routes,
+    exemption_applications_routes,
+    credentials_routes
 )
 
 @asynccontextmanager
@@ -52,6 +55,9 @@ app.include_router(passes_routes.router)
 app.include_router(verification_routes.router)
 app.include_router(stats_routes.router)
 app.include_router(audit_routes.router)
+app.include_router(exemption_categories_routes.router)
+app.include_router(exemption_applications_routes.router)
+app.include_router(credentials_routes.router)
 
 @app.get("/")
 def root_endpoint():

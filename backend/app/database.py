@@ -385,6 +385,125 @@ def init_db():
     );
     """)
 
+    # 9. Exemption Categories (Configurable Legal Categories for Long-Term Credentials)
+    cursor.execute(f"""
+    CREATE TABLE IF NOT EXISTS exemption_categories (
+        id VARCHAR(64) PRIMARY KEY,
+        code VARCHAR(64) UNIQUE NOT NULL,
+        name VARCHAR(255) NOT NULL,
+        description TEXT NOT NULL,
+        eligibility_requirements TEXT NOT NULL,
+        required_documents_json {json_type} NOT NULL,
+        validity_policy_type VARCHAR(32) NOT NULL DEFAULT 'FIXED_DAYS',
+        validity_days INT DEFAULT 365,
+        rule_reference TEXT NOT NULL,
+        applicant_instructions TEXT DEFAULT '',
+        authorized_department_id VARCHAR(64),
+        authorized_reviewer_id VARCHAR(64),
+        authority_verified {bool_type.replace('TRUE', 'FALSE').replace('1', '0')},
+        is_active {bool_type.replace('TRUE', 'FALSE').replace('1', '0')},
+        created_by VARCHAR(64),
+        created_at {timestamp_type},
+        updated_at {timestamp_type}
+    );
+    """)
+
+    # 10. Long-Term Exemption Credential Applications
+    cursor.execute(f"""
+    CREATE TABLE IF NOT EXISTS exemption_applications (
+        id VARCHAR(64) PRIMARY KEY,
+        application_number VARCHAR(64) UNIQUE NOT NULL,
+        applicant_id VARCHAR(64) NOT NULL,
+        category_id VARCHAR(64) NOT NULL,
+        applicant_full_name VARCHAR(255) NOT NULL,
+        contact_phone VARCHAR(32) NOT NULL,
+        contact_email VARCHAR(255) NOT NULL,
+        residential_address TEXT DEFAULT '',
+        identity_reference VARCHAR(128) NOT NULL,
+        additional_details_json {json_type},
+        status VARCHAR(32) NOT NULL DEFAULT 'DRAFT',
+        reviewer_notes TEXT,
+        info_request_reason TEXT,
+        applicant_response TEXT,
+        rejection_reason TEXT,
+        reviewed_by VARCHAR(64),
+        reviewed_at {timestamp_type},
+        submitted_at {timestamp_type},
+        created_at {timestamp_type},
+        updated_at {timestamp_type}
+    );
+    """)
+
+    # 11. Exemption Application Supporting Documents (Private Storage Metadata)
+    cursor.execute(f"""
+    CREATE TABLE IF NOT EXISTS exemption_application_documents (
+        id VARCHAR(64) PRIMARY KEY,
+        application_id VARCHAR(64) NOT NULL,
+        uploader_id VARCHAR(64) NOT NULL,
+        document_type_key VARCHAR(64) NOT NULL,
+        document_label VARCHAR(255) NOT NULL,
+        original_filename VARCHAR(255) NOT NULL,
+        content_type VARCHAR(128) NOT NULL,
+        file_size_bytes INT NOT NULL,
+        sha256_checksum VARCHAR(64) NOT NULL,
+        storage_backend VARCHAR(32) NOT NULL,
+        storage_path TEXT NOT NULL,
+        created_at {timestamp_type}
+    );
+    """)
+
+    # 12. Exemption Application Review & Decision History
+    cursor.execute(f"""
+    CREATE TABLE IF NOT EXISTS exemption_application_reviews (
+        id VARCHAR(64) PRIMARY KEY,
+        application_id VARCHAR(64) NOT NULL,
+        actor_id VARCHAR(64) NOT NULL,
+        actor_role VARCHAR(32) NOT NULL,
+        action VARCHAR(32) NOT NULL,
+        from_status VARCHAR(32),
+        to_status VARCHAR(32) NOT NULL,
+        comment TEXT,
+        created_at {timestamp_type}
+    );
+    """)
+
+    # 13. Issued Long-Term Digital Credentials
+    cursor.execute(f"""
+    CREATE TABLE IF NOT EXISTS long_term_credentials (
+        id VARCHAR(64) PRIMARY KEY,
+        credential_code VARCHAR(64) UNIQUE NOT NULL,
+        application_id VARCHAR(64) UNIQUE NOT NULL,
+        applicant_id VARCHAR(64) NOT NULL,
+        category_id VARCHAR(64) NOT NULL,
+        issuing_department_id VARCHAR(64),
+        issuing_authority_name VARCHAR(255) NOT NULL,
+        issued_by VARCHAR(64) NOT NULL,
+        validity_policy VARCHAR(64) NOT NULL,
+        valid_from {timestamp_type},
+        valid_until {timestamp_type},
+        status VARCHAR(32) NOT NULL DEFAULT 'active',
+        signature_algorithm VARCHAR(32) DEFAULT 'Ed25519',
+        key_id VARCHAR(64) DEFAULT 'seva-ed25519-v1',
+        signature_hex TEXT NOT NULL,
+        canonical_payload_json TEXT NOT NULL,
+        qr_payload_encoded TEXT NOT NULL,
+        issued_at {timestamp_type},
+        created_at {timestamp_type}
+    );
+    """)
+
+    # 14. Long-Term Credential Revocations
+    cursor.execute(f"""
+    CREATE TABLE IF NOT EXISTS credential_revocations (
+        id VARCHAR(64) PRIMARY KEY,
+        credential_id VARCHAR(64) NOT NULL,
+        revoked_by VARCHAR(64) NOT NULL,
+        revocation_reason TEXT NOT NULL,
+        revocation_category VARCHAR(64) DEFAULT 'Administrative Cancellation',
+        revoked_at {timestamp_type}
+    );
+    """)
+
     # Indexes
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_profiles_username ON profiles(username);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_profiles_email ON profiles(email);")
@@ -396,6 +515,14 @@ def init_db():
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_pass_apps_applicant ON pass_applications(applicant_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_pass_apps_dept ON pass_applications(department_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_event ON audit_logs(event_type);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_exemption_cat_active ON exemption_categories(is_active);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_exemption_apps_applicant ON exemption_applications(applicant_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_exemption_apps_cat ON exemption_applications(category_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_exemption_apps_status ON exemption_applications(status);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_exemption_docs_app ON exemption_application_documents(application_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_exemption_reviews_app ON exemption_application_reviews(application_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_ltc_code ON long_term_credentials(credential_code);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_ltc_applicant ON long_term_credentials(applicant_id);")
 
     conn.commit()
     conn.close()

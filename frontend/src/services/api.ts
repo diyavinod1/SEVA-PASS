@@ -91,6 +91,13 @@ export const api = {
     });
   },
 
+  registerApplicant: (data: { full_name: string; username: string; email: string; phone?: string; password: string; confirm_password?: string }): Promise<{ status: string; message: string; user_id: string }> => {
+    return request<{ status: string; message: string; user_id: string }>('/api/auth/register-applicant', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
   getMe: (): Promise<{ user: UserProfile }> => {
     return request<{ user: UserProfile }>('/api/auth/me');
   },
@@ -297,5 +304,128 @@ export const api = {
 
   getSupabaseBackendStatus: (): Promise<any> => {
     return request<any>('/api/supabase/status');
+  },
+
+  // ============================================================================
+  // Multi-Category Long-Term Exemption Credentials
+  // ============================================================================
+  getActiveExemptionCategories: (): Promise<{ categories: import('../types').ExemptionCategory[] }> => {
+    return request<{ categories: import('../types').ExemptionCategory[] }>('/api/exemption-categories/active');
+  },
+
+  getAllExemptionCategories: (): Promise<{ categories: import('../types').ExemptionCategory[] }> => {
+    return request<{ categories: import('../types').ExemptionCategory[] }>('/api/exemption-categories/');
+  },
+
+  createExemptionCategory: (data: any): Promise<{ status: string; category_id: string; code: string }> => {
+    return request<{ status: string; category_id: string; code: string }>('/api/exemption-categories/', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  updateExemptionCategory: (id: string, data: any): Promise<{ status: string; category_id: string }> => {
+    return request<{ status: string; category_id: string }>(`/api/exemption-categories/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    });
+  },
+
+  createExemptionApplication: (data: any): Promise<{ status: string; application_id: string; application_number: string; application_status: string }> => {
+    return request<{ status: string; application_id: string; application_number: string; application_status: string }>('/api/exemption-applications/', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  uploadExemptionDocument: async (applicationId: string, documentTypeKey: string, file: File): Promise<{ status: string; document: import('../types').ExemptionApplicationDocument }> => {
+    const token = getAuthToken();
+    const formData = new FormData();
+    formData.append('document_type_key', documentTypeKey);
+    formData.append('file', file);
+
+    const response = await fetch(`${API_BASE_URL}/api/exemption-applications/${applicationId}/documents`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData
+    });
+
+    if (!response.ok) {
+      let detail = 'Document upload failed.';
+      try {
+        const errJson = await response.json();
+        detail = errJson.detail || errJson.message || detail;
+      } catch {
+        // ignore
+      }
+      throw new Error(detail);
+    }
+    return response.json();
+  },
+
+  submitExemptionApplication: (applicationId: string): Promise<{ status: string; application_id: string; application_status: string }> => {
+    return request<{ status: string; application_id: string; application_status: string }>(`/api/exemption-applications/${applicationId}/submit`, {
+      method: 'POST'
+    });
+  },
+
+  respondExemptionApplication: (applicationId: string, data: { applicant_response: string; residential_address?: string; identity_reference?: string }): Promise<{ status: string; application_id: string; application_status: string }> => {
+    return request<{ status: string; application_id: string; application_status: string }>(`/api/exemption-applications/${applicationId}/respond`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  getMyExemptionApplications: (): Promise<{ applications: import('../types').ExemptionApplication[] }> => {
+    return request<{ applications: import('../types').ExemptionApplication[] }>('/api/exemption-applications/my');
+  },
+
+  getExemptionReviewQueue: (params: { status_filter?: string; category_id?: string } = {}): Promise<{ applications: import('../types').ExemptionApplication[] }> => {
+    const query = new URLSearchParams();
+    if (params.status_filter) query.append('status_filter', params.status_filter);
+    if (params.category_id) query.append('category_id', params.category_id);
+    const qStr = query.toString() ? `?${query.toString()}` : '';
+    return request<{ applications: import('../types').ExemptionApplication[] }>(`/api/exemption-applications/review-queue${qStr}`);
+  },
+
+  reviewExemptionApplication: (applicationId: string, data: any): Promise<any> => {
+    return request<any>(`/api/exemption-applications/${applicationId}/review`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  fetchPrivateDocumentBlobUrl: async (applicationId: string, documentId: string): Promise<string> => {
+    const token = getAuthToken();
+    const response = await fetch(`${API_BASE_URL}/api/exemption-applications/${applicationId}/documents/${documentId}/download`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
+    });
+    if (!response.ok) {
+      let detail = 'Unable to open protected document.';
+      try {
+        const errJson = await response.json();
+        detail = errJson.detail || detail;
+      } catch {
+        // ignore
+      }
+      throw new Error(detail);
+    }
+    const blob = await response.blob();
+    return URL.createObjectURL(blob);
+  },
+
+  getMyCredentials: (): Promise<{ credentials: import('../types').LongTermCredential[] }> => {
+    return request<{ credentials: import('../types').LongTermCredential[] }>('/api/credentials/my');
+  },
+
+  listAllCredentials: (): Promise<{ credentials: import('../types').LongTermCredential[] }> => {
+    return request<{ credentials: import('../types').LongTermCredential[] }>('/api/credentials/');
+  },
+
+  revokeCredential: (data: { credential_id: string; reason: string; category?: string }): Promise<{ status: string; message: string }> => {
+    return request<{ status: string; message: string }>('/api/credentials/revoke', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
   }
 };

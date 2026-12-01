@@ -8,6 +8,7 @@ from app.config import settings
 from app.models import (
     LoginRequest,
     PersonnelRegisterRequest,
+    ApplicantRegisterRequest,
     ChangePasswordRequest,
     TokenResponse,
     UserProfileDTO
@@ -273,6 +274,79 @@ def register_personnel(req: PersonnelRegisterRequest, request: Request):
     return {
         "status": "success",
         "message": "Personnel account registered successfully. You may now sign in.",
+        "user_id": user_id,
+        "username": username
+    }
+
+
+@router.post("/register-applicant")
+def register_public_applicant(req: ApplicantRegisterRequest, request: Request):
+    """
+    Allows any normal citizen / non-military applicant to register an account
+    to apply for Long-Term Exemption Credentials with supporting documents.
+    """
+    username = req.username.strip().lower()
+    email = req.email.strip().lower()
+
+    if req.confirm_password and req.password != req.confirm_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password and confirmation password do not match."
+        )
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT username, email FROM profiles
+        WHERE LOWER(username) = ? OR LOWER(email) = ?
+    """, (username, email))
+    existing = cursor.fetchone()
+    if existing:
+        conn.close()
+        if existing["username"].lower() == username:
+            raise HTTPException(status_code=400, detail="This username is already registered.")
+        raise HTTPException(status_code=400, detail="This email address is already registered.")
+
+    user_id = str(uuid.uuid4())
+    applicant_ref = f"CIT-{uuid.uuid4().hex[:8].upper()}"
+    pw_hash = hash_password(req.password)
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    cursor.execute("""
+        INSERT INTO profiles
+        (id, username, email, password_hash, full_name, service_category, service_number, rank, phone,
+         role, account_type, assigned_department_id, status, must_change_password, is_active, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, 'Public / Exemption Applicant', ?, 'Applicant', ?, 'PERSONNEL', 'applicant', NULL, 'active', FALSE, TRUE, ?, ?)
+    """, (
+        user_id,
+        username,
+        email,
+        pw_hash,
+        req.full_name.strip(),
+        applicant_ref,
+        (req.phone or "").strip(),
+        now_iso,
+        now_iso
+    ))
+    conn.commit()
+    conn.close()
+
+    log_audit(
+        event_type="ACCOUNT_CREATED",
+        actor_id=user_id,
+        actor_email=email,
+        actor_role="PERSONNEL",
+        entity_type="USER_PROFILE",
+        entity_id=user_id,
+        outcome="SUCCESS",
+        details={"username": username, "account_type": "applicant"},
+        ip_address=request.client.host if request and request.client else "127.0.0.1"
+    )
+
+    return {
+        "status": "success",
+        "message": "Applicant account registered successfully. You can now sign in and apply for an exemption credential.",
         "user_id": user_id,
         "username": username
     }

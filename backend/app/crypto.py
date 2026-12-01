@@ -163,14 +163,64 @@ class Ed25519Signer:
         }
         return credential
 
+    def build_long_term_credential(self, cred_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Builds a verifiable Long-Term Exemption Credential using the shared Ed25519
+        authority. Strictly excludes personal identity details, contact info, and
+        uploaded document details from the signed QR payload.
+        """
+        verifiable_fields = {
+            "credential_type": "LONG_TERM_EXEMPTION",
+            "credential_code": cred_data["credential_code"],
+            "category_code": cred_data["category_code"],
+            "issuing_authority": cred_data["issuing_authority_name"],
+            "valid_from": cred_data["valid_from"],
+            "valid_until": cred_data["valid_until"],
+            "validity_policy": cred_data["validity_policy"],
+            "rule_reference": cred_data["rule_reference"],
+        }
+
+        canonical_json, signature_hex = self.sign_payload(verifiable_fields)
+        sig_b64 = base64.urlsafe_b64encode(bytes.fromhex(signature_hex)).decode("ascii").rstrip("=")
+        opaque_qr_token = json.dumps(
+            {
+                "t": "ltc",
+                "c": cred_data["credential_code"],
+                "k": self.key_id,
+                "s": sig_b64,
+            },
+            separators=(",", ":"),
+        )
+
+        return {
+            "version": "2.0",
+            "credential_type": "LONG_TERM_EXEMPTION",
+            "issuer": "SEVA PASS Digital Authority",
+            "key_id": self.key_id,
+            "credential_code": cred_data["credential_code"],
+            "payload": verifiable_fields,
+            "signature": signature_hex,
+            "canonical": canonical_json,
+            "opaque_qr_token": opaque_qr_token,
+        }
+
     def compact_qr_payload(self, qr_content: str) -> str:
         """
         Compresses a full SEVA PASS JSON credential into a minimal compact format
-        ({"p": pass_code, "k": key_id, "s": base64url_signature}) so the generated QR
-        code has large, low-density modules that cameras grasp rapidly.
+        so the generated QR code has large, low-density modules that cameras grasp rapidly.
         """
         try:
             parsed = json.loads(qr_content)
+            if isinstance(parsed, dict) and "opaque_qr_token" in parsed:
+                return parsed["opaque_qr_token"]
+            if isinstance(parsed, dict) and parsed.get("t") == "ltc" and "c" in parsed:
+                return qr_content
+            if isinstance(parsed, dict) and "signature" in parsed and "credential_code" in parsed:
+                sig_b64 = base64.urlsafe_b64encode(bytes.fromhex(parsed["signature"])).decode("ascii").rstrip("=")
+                return json.dumps(
+                    {"t": "ltc", "c": parsed["credential_code"], "k": parsed.get("key_id", self.key_id), "s": sig_b64},
+                    separators=(",", ":"),
+                )
             if isinstance(parsed, dict) and "signature" in parsed and ("pass_code" in parsed or "payload" in parsed):
                 pass_code = parsed.get("pass_code") or parsed.get("payload", {}).get("pass_code")
                 key_id = parsed.get("key_id", self.key_id)

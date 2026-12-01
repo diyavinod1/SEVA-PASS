@@ -15,6 +15,7 @@
 *.db-shm
 *.pem
 *.key
+private_uploads/
 
 # Python bytecode and environments
 __pycache__/

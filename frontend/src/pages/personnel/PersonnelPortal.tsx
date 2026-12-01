@@ -15,23 +15,43 @@ import {
   RefreshCw,
   Printer
 } from 'lucide-react';
-import { UserProfile, PassApplication, IssuedPass } from '../../types';
+import {
+  UserProfile,
+  PassApplication,
+  IssuedPass,
+  ExemptionApplication,
+  LongTermCredential
+} from '../../types';
 import { api } from '../../services/api';
 import { DigitalPassCard } from '../../components/DigitalPassCard';
+import { LongTermCredentialCard } from '../../components/LongTermCredentialCard';
 import { PassApplicationWizard } from './PassApplicationWizard';
+import { ExemptionApplicationWizard } from './ExemptionApplicationWizard';
 
 interface PersonnelPortalProps {
   currentUser: UserProfile;
 }
 
 export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'apply' | 'applications' | 'passes' | 'history' | 'profile'>('overview');
+  const [activeTab, setActiveTab] = useState<
+    'overview' | 'apply' | 'applications' | 'exemption-apps' | 'passes' | 'credentials' | 'history' | 'profile'
+  >('overview');
+  const [applicationMode, setApplicationMode] = useState<'choose' | 'journey' | 'exemption'>('choose');
   const [applications, setApplications] = useState<PassApplication[]>([]);
+  const [exemptionApps, setExemptionApps] = useState<ExemptionApplication[]>([]);
   const [currentPasses, setCurrentPasses] = useState<IssuedPass[]>([]);
+  const [myCredentials, setMyCredentials] = useState<LongTermCredential[]>([]);
   const [passHistory, setPassHistory] = useState<IssuedPass[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [appFilter, setAppFilter] = useState<string>('all');
   const [submittedAppNumber, setSubmittedAppNumber] = useState<string | null>(null);
+  const [submittedType, setSubmittedType] = useState<'journey' | 'exemption'>('journey');
+
+  // Respond to NEEDS_INFORMATION modal state
+  const [respondModalApp, setRespondModalApp] = useState<ExemptionApplication | null>(null);
+  const [respondText, setRespondText] = useState('');
+  const [isResponding, setIsResponding] = useState(false);
+  const [respondError, setRespondError] = useState<string | null>(null);
 
   // Password change state
   const [currentPw, setCurrentPw] = useState('');
@@ -42,14 +62,18 @@ export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser })
   const loadData = async () => {
     setIsLoading(true);
     try {
-      const [appsRes, passesRes, histRes] = await Promise.all([
+      const [appsRes, passesRes, histRes, exAppsRes, credsRes] = await Promise.allSettled([
         api.getMyApplications(),
         api.getMyCurrentPasses(),
-        api.getMyPassHistory()
+        api.getMyPassHistory(),
+        api.getMyExemptionApplications(),
+        api.getMyCredentials()
       ]);
-      setApplications(appsRes.applications || []);
-      setCurrentPasses(passesRes.passes || []);
-      setPassHistory(histRes.history || []);
+      if (appsRes.status === 'fulfilled') setApplications(appsRes.value.applications || []);
+      if (passesRes.status === 'fulfilled') setCurrentPasses(passesRes.value.passes || []);
+      if (histRes.status === 'fulfilled') setPassHistory(histRes.value.history || []);
+      if (exAppsRes.status === 'fulfilled') setExemptionApps(exAppsRes.value.applications || []);
+      if (credsRes.status === 'fulfilled') setMyCredentials(credsRes.value.credentials || []);
     } catch (err) {
       console.warn('Failed to fetch personnel records:', err);
     } finally {
@@ -137,6 +161,7 @@ export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser })
           <button
             onClick={() => {
               setSubmittedAppNumber(null);
+              setApplicationMode('choose');
               setActiveTab('apply');
             }}
             className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl transition-colors text-left ${
@@ -146,7 +171,7 @@ export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser })
             }`}
           >
             <PlusCircle className="w-4 h-4 text-[#B99A62]" />
-            <span>Apply for a Pass</span>
+            <span>New Application</span>
           </button>
 
           <button
@@ -159,11 +184,30 @@ export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser })
           >
             <div className="flex items-center gap-2.5">
               <FileText className="w-4 h-4" />
-              <span>My Applications</span>
+              <span>Journey Applications</span>
             </div>
             {pendingApps.length > 0 && (
               <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#B99A62] text-[#0C1728]">
                 {pendingApps.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('exemption-apps')}
+            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-colors text-left ${
+              activeTab === 'exemption-apps'
+                ? 'bg-[#14243A] text-white font-semibold shadow-xs'
+                : 'text-[#64748B] hover:text-[#14243A] hover:bg-[#F7F7F3]'
+            }`}
+          >
+            <div className="flex items-center gap-2.5">
+              <ShieldCheck className="w-4 h-4 text-[#B99A62]" />
+              <span>Long-Term Applications</span>
+            </div>
+            {exemptionApps.filter((a) => a.status === 'NEEDS_INFORMATION').length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-400 text-[#0C1728]">
+                {exemptionApps.filter((a) => a.status === 'NEEDS_INFORMATION').length}
               </span>
             )}
           </button>
@@ -178,11 +222,30 @@ export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser })
           >
             <div className="flex items-center gap-2.5">
               <QrCode className="w-4 h-4" />
-              <span>Current Passes</span>
+              <span>Journey Passes</span>
             </div>
             {currentPasses.length > 0 && (
               <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
                 {currentPasses.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('credentials')}
+            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-colors text-left ${
+              activeTab === 'credentials'
+                ? 'bg-[#14243A] text-white font-semibold shadow-xs'
+                : 'text-[#64748B] hover:text-[#14243A] hover:bg-[#F7F7F3]'
+            }`}
+          >
+            <div className="flex items-center gap-2.5">
+              <ShieldCheck className="w-4 h-4" />
+              <span>Issued Credentials</span>
+            </div>
+            {myCredentials.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                {myCredentials.length}
               </span>
             )}
           </button>
@@ -328,7 +391,7 @@ export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser })
           </div>
         )}
 
-        {/* TAB 2: APPLY FOR A PASS */}
+        {/* TAB 2: NEW APPLICATION (TWO WORKFLOW OPTIONS) */}
         {activeTab === 'apply' && (
           <div className="space-y-6">
             {submittedAppNumber ? (
@@ -338,7 +401,9 @@ export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser })
                 </div>
                 <div className="space-y-1">
                   <h3 className="font-bold text-base text-[#14243A]">
-                    Pass Application Submitted
+                    {submittedType === 'exemption'
+                      ? 'Long-Term Exemption Application Submitted'
+                      : 'Journey Pass Application Submitted'}
                   </h3>
                   <p className="text-xs text-[#64748B]">
                     Application Reference Number:
@@ -347,14 +412,16 @@ export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser })
                     {submittedAppNumber}
                   </p>
                   <p className="text-xs text-[#64748B] max-w-sm mx-auto pt-2">
-                    Your request has been forwarded to the Officer Commanding for review and Ed25519 digital signature.
+                    {submittedType === 'exemption'
+                      ? 'Your application and supporting documents have been submitted to the category-authorised reviewing authority.'
+                      : 'Your request has been forwarded to the Officer Commanding for review and Ed25519 digital signature.'}
                   </p>
                 </div>
                 <div className="flex items-center justify-center gap-3 pt-2">
                   <button
                     onClick={() => {
                       setSubmittedAppNumber(null);
-                      setActiveTab('applications');
+                      setActiveTab(submittedType === 'exemption' ? 'exemption-apps' : 'applications');
                       loadData();
                     }}
                     className="px-5 py-2.5 rounded-xl text-xs font-semibold bg-[#14243A] text-white hover:bg-[#0C1728] transition-colors"
@@ -362,21 +429,95 @@ export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser })
                     View My Applications
                   </button>
                   <button
-                    onClick={() => setSubmittedAppNumber(null)}
+                    onClick={() => {
+                      setSubmittedAppNumber(null);
+                      setApplicationMode('choose');
+                    }}
                     className="px-5 py-2.5 rounded-xl text-xs font-semibold text-[#64748B] hover:text-[#14243A]"
                   >
                     Submit Another Request
                   </button>
                 </div>
               </div>
-            ) : (
+            ) : applicationMode === 'choose' ? (
+              <div className="space-y-4">
+                <div>
+                  <h3 className="font-bold text-lg text-[#14243A]">Select Application Type</h3>
+                  <p className="text-xs text-[#64748B]">
+                    Choose the authorisation workflow applicable to your requirement.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  <button
+                    type="button"
+                    onClick={() => setApplicationMode('journey')}
+                    className="text-left bg-white rounded-2xl border border-[#CBD5E1] hover:border-[#B99A62] p-6 shadow-subtle hover:shadow-card transition-all space-y-3 group"
+                  >
+                    <div className="w-11 h-11 rounded-xl bg-[#14243A] text-[#B99A62] flex items-center justify-center">
+                      <Car className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#B99A62]">
+                        Option 1 • Single / Corridor Movement
+                      </span>
+                      <h4 className="font-bold text-base text-[#14243A] mt-0.5">
+                        Journey Authorisation Pass
+                      </h4>
+                      <p className="text-xs text-[#64748B] mt-1">
+                        For eligible personnel requiring journey-specific toll exemption with vehicle registration, origin, destination, and transit window.
+                      </p>
+                    </div>
+                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#14243A] group-hover:text-[#B99A62]">
+                      <span>Start Journey Application</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setApplicationMode('exemption')}
+                    className="text-left bg-white rounded-2xl border border-[#CBD5E1] hover:border-[#B99A62] p-6 shadow-subtle hover:shadow-card transition-all space-y-3 group"
+                  >
+                    <div className="w-11 h-11 rounded-xl bg-[#14243A] text-[#B99A62] flex items-center justify-center">
+                      <ShieldCheck className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#B99A62]">
+                        Option 2 • Reusable Category Credential
+                      </span>
+                      <h4 className="font-bold text-base text-[#14243A] mt-0.5">
+                        Long-Term Exemption Credential
+                      </h4>
+                      <p className="text-xs text-[#64748B] mt-1">
+                        For applicants belonging to a configured eligible exemption category requiring supporting document verification and a reusable credential.
+                      </p>
+                    </div>
+                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#14243A] group-hover:text-[#B99A62]">
+                      <span>Start Exemption Application</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </div>
+                  </button>
+                </div>
+              </div>
+            ) : applicationMode === 'journey' ? (
               <PassApplicationWizard
                 currentUser={currentUser}
                 onSuccess={(appNum) => {
+                  setSubmittedType('journey');
                   setSubmittedAppNumber(appNum);
                   loadData();
                 }}
-                onCancel={() => setActiveTab('overview')}
+                onCancel={() => setApplicationMode('choose')}
+              />
+            ) : (
+              <ExemptionApplicationWizard
+                currentUser={currentUser}
+                onSuccess={(appNum) => {
+                  setSubmittedType('exemption');
+                  setSubmittedAppNumber(appNum);
+                  loadData();
+                }}
+                onCancel={() => setApplicationMode('choose')}
               />
             )}
           </div>
@@ -556,6 +697,140 @@ export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser })
         )}
 
         {/* TAB 6: PROFILE & SECURITY */}
+        {/* TAB 3B: LONG-TERM EXEMPTION APPLICATIONS */}
+        {activeTab === 'exemption-apps' && (
+          <div className="space-y-5">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-base text-[#14243A]">Long-Term Exemption Applications</h3>
+                <p className="text-xs text-[#64748B]">
+                  Track category eligibility review, supporting documents, and reviewer information requests.
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  setSubmittedAppNumber(null);
+                  setApplicationMode('exemption');
+                  setActiveTab('apply');
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#14243A] text-white text-xs font-semibold hover:bg-[#0C1728]"
+              >
+                <PlusCircle className="w-3.5 h-3.5 text-[#B99A62]" />
+                <span>Apply for Credential</span>
+              </button>
+            </div>
+
+            {exemptionApps.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-[#CBD5E1] p-8 text-center text-xs text-[#64748B]">
+                No long-term exemption applications submitted yet.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {exemptionApps.map((app) => (
+                  <div key={app.id} className="bg-white rounded-2xl border border-[#CBD5E1] p-5 shadow-subtle space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-mono text-xs font-bold text-[#14243A]">{app.application_number}</span>
+                        <span className="ml-2 text-xs font-semibold text-[#64748B]">• {app.category_name}</span>
+                      </div>
+                      <span
+                        className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full ${
+                          app.status === 'APPROVED'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : app.status === 'REJECTED'
+                            ? 'bg-red-100 text-red-800'
+                            : app.status === 'NEEDS_INFORMATION'
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-blue-100 text-blue-800'
+                        }`}
+                      >
+                        {app.status}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-[#475569]">
+                      <div>
+                        <span className="text-[10px] uppercase font-semibold text-[#64748B] block">Identity Ref</span>
+                        <span className="font-mono text-[#14243A]">{app.identity_reference}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] uppercase font-semibold text-[#64748B] block">Documents</span>
+                        <span>{app.documents?.length || 0} file(s) attached</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] uppercase font-semibold text-[#64748B] block">Rule Reference</span>
+                        <span className="truncate block">{app.rule_reference}</span>
+                      </div>
+                    </div>
+
+                    {app.status === 'NEEDS_INFORMATION' && app.info_request_reason && (
+                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                          <strong className="block">Reviewer Requested Additional Information:</strong>
+                          <span>{app.info_request_reason}</span>
+                        </div>
+                        <button
+                          onClick={() => {
+                            setRespondModalApp(app);
+                            setRespondText('');
+                            setRespondError(null);
+                          }}
+                          className="px-3.5 py-2 rounded-xl bg-[#14243A] text-white text-xs font-semibold shrink-0"
+                        >
+                          Respond Now
+                        </button>
+                      </div>
+                    )}
+
+                    {app.status === 'REJECTED' && app.rejection_reason && (
+                      <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800">
+                        <strong>Rejection Reason:</strong> {app.rejection_reason}
+                      </div>
+                    )}
+
+                    {app.status === 'APPROVED' && app.issued_credential && (
+                      <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center justify-between">
+                        <span>
+                          Issued Credential: <strong className="font-mono">{app.issued_credential.credential_code}</strong>
+                        </span>
+                        <button
+                          onClick={() => setActiveTab('credentials')}
+                          className="font-semibold underline text-emerald-900"
+                        >
+                          View Credential QR
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 4B: ISSUED LONG-TERM CREDENTIALS */}
+        {activeTab === 'credentials' && (
+          <div className="space-y-5">
+            <div>
+              <h3 className="font-bold text-base text-[#14243A]">Issued Long-Term Exemption Credentials</h3>
+              <p className="text-xs text-[#64748B]">
+                Reusable Ed25519-signed digital credentials subject to configured validity and revocation status.
+              </p>
+            </div>
+            {myCredentials.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-[#CBD5E1] p-8 text-center text-xs text-[#64748B]">
+                You do not have any issued long-term exemption credentials yet.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {myCredentials.map((cred) => (
+                  <LongTermCredentialCard key={cred.id} credential={cred} />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {activeTab === 'profile' && (
           <div className="space-y-6">
             <div className="bg-white rounded-2xl border border-[#CBD5E1] p-6 shadow-card space-y-4">
@@ -633,6 +908,63 @@ export const PersonnelPortal: React.FC<PersonnelPortalProps> = ({ currentUser })
           </div>
         )}
       </main>
+
+      {/* Respond to NEEDS_INFORMATION Modal */}
+      {respondModalApp && (
+        <div className="fixed inset-0 z-50 bg-[#0C1728]/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-[#CBD5E1] shadow-elevated max-w-md w-full p-6 space-y-4">
+            <h3 className="font-bold text-base text-[#14243A]">
+              Provide Additional Information ({respondModalApp.application_number})
+            </h3>
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+              <strong>Reviewer Request:</strong> {respondModalApp.info_request_reason}
+            </div>
+            {respondError && (
+              <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                {respondError}
+              </div>
+            )}
+            <textarea
+              rows={4}
+              value={respondText}
+              onChange={(e) => setRespondText(e.target.value)}
+              placeholder="Enter your clarification or supporting explanation..."
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1] text-xs bg-[#F7F7F3]"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRespondModalApp(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-[#64748B]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isResponding || !respondText.trim()}
+                onClick={async () => {
+                  setIsResponding(true);
+                  setRespondError(null);
+                  try {
+                    await api.respondExemptionApplication(respondModalApp.id, {
+                      applicant_response: respondText.trim()
+                    });
+                    setRespondModalApp(null);
+                    await loadData();
+                  } catch (err: any) {
+                    setRespondError(err.message || 'Failed to submit response.');
+                  } finally {
+                    setIsResponding(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#14243A] text-white hover:bg-[#0C1728] disabled:opacity-50"
+              >
+                {isResponding ? 'Submitting...' : 'Submit Response'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

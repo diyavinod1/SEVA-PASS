@@ -20,6 +20,15 @@ class PersonnelRegisterRequest(BaseModel):
     vehicle_registration_number: Optional[str] = None
     vehicle_type: Optional[str] = None
 
+
+class ApplicantRegisterRequest(BaseModel):
+    username: str = Field(..., min_length=3)
+    email: str
+    password: str = Field(..., min_length=8)
+    confirm_password: Optional[str] = None
+    full_name: str = Field(..., min_length=2)
+    phone: Optional[str] = ""
+
 class ChangePasswordRequest(BaseModel):
     current_password: Optional[str] = None
     new_password: str = Field(..., min_length=8)
@@ -129,3 +138,78 @@ class VerificationResponse(BaseModel):
 class DemoScenarioRunRequest(BaseModel):
     scenario_type: str  # "valid", "expired", "revoked", "tampered", "mismatch"
     toll_plaza_name: Optional[str] = "NH-44 Panipat Toll Plaza"
+
+
+# ==============================================================================
+# Long-Term Exemption Categories & Credentials
+# ==============================================================================
+
+class DocumentRequirementSpec(BaseModel):
+    key: str
+    label: str
+    required: bool = True
+    description: Optional[str] = ""
+
+
+class ExemptionCategoryCreate(BaseModel):
+    code: str = Field(..., min_length=2, max_length=64)
+    name: str = Field(..., min_length=3, max_length=255)
+    description: str = Field(..., min_length=5)
+    eligibility_requirements: str = Field(..., min_length=5)
+    required_documents: List[DocumentRequirementSpec] = Field(default_factory=list)
+    validity_policy_type: str = "FIXED_DAYS"  # FIXED_DAYS, AUTHORITY_DEFINED, ANNUAL
+    validity_days: Optional[int] = 365
+    rule_reference: str = Field(..., min_length=3)
+    applicant_instructions: Optional[str] = ""
+    authorized_department_id: Optional[str] = None
+    authorized_reviewer_id: Optional[str] = None
+    authority_verified: bool = False
+    is_active: bool = False
+
+
+class ExemptionCategoryUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    eligibility_requirements: Optional[str] = None
+    required_documents: Optional[List[DocumentRequirementSpec]] = None
+    validity_policy_type: Optional[str] = None
+    validity_days: Optional[int] = None
+    rule_reference: Optional[str] = None
+    applicant_instructions: Optional[str] = None
+    authorized_department_id: Optional[str] = None
+    authorized_reviewer_id: Optional[str] = None
+    authority_verified: Optional[bool] = None
+    is_active: Optional[bool] = None
+
+
+class ExemptionApplicationCreate(BaseModel):
+    category_id: str
+    applicant_full_name: str = Field(..., min_length=2)
+    contact_phone: str = Field(..., min_length=5)
+    contact_email: str = Field(..., min_length=3)
+    residential_address: Optional[str] = ""
+    identity_reference: str = Field(..., min_length=2)
+    additional_details: Optional[Dict[str, Any]] = None
+    submit_immediately: bool = False
+
+
+class ExemptionApplicationRespondRequest(BaseModel):
+    applicant_response: str = Field(..., min_length=2)
+    residential_address: Optional[str] = None
+    identity_reference: Optional[str] = None
+    additional_details: Optional[Dict[str, Any]] = None
+
+
+class ExemptionApplicationReviewRequest(BaseModel):
+    action: str  # "under_review", "request_info", "approve", "reject"
+    comment: Optional[str] = None
+    info_request_reason: Optional[str] = None
+    rejection_reason: Optional[str] = None
+    valid_from: Optional[str] = None
+    valid_until: Optional[str] = None
+
+
+class CredentialRevocationRequest(BaseModel):
+    credential_id: str
+    reason: str = Field(..., min_length=3)
+    category: Optional[str] = "Administrative Cancellation"

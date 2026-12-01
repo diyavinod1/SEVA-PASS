@@ -81,6 +81,9 @@ class Settings:
         "SUPABASE_SERVICE_ROLE_KEY",
         os.getenv("SUPABASE_SERVICE_KEY", "")
     ).strip()
+    SUPABASE_STORAGE_BUCKET: str = os.getenv("SUPABASE_STORAGE_BUCKET", "seva-exemption-docs").strip()
+    PRIVATE_UPLOAD_DIR: Path = Path(os.getenv("PRIVATE_UPLOAD_DIR", str(BASE_DIR / "private_uploads")))
+    MAX_UPLOAD_SIZE_BYTES: int = int(os.getenv("MAX_UPLOAD_SIZE_BYTES", str(5 * 1024 * 1024)))
 
     # JWT Authentication
     JWT_SECRET: str = os.getenv("JWT_SECRET", "seva-pass-production-auth-secret-key-ed25519-2026")

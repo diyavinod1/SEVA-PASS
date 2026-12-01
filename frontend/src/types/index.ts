@@ -133,7 +133,13 @@ export interface VerificationChecks {
 }
 
 export interface VerificationResultData {
+  credential_type?: 'JOURNEY_PASS' | 'LONG_TERM_EXEMPTION';
   pass_code: string;
+  credential_code?: string;
+  category_name?: string;
+  category_code?: string;
+  issuing_authority?: string;
+  validity_policy?: string;
   vehicle_registration?: string;
   authorized_vehicle?: string;
   scanned_vehicle?: string;
@@ -154,7 +160,7 @@ export interface VerificationResultData {
 }
 
 export interface VerificationResponse {
-  result: 'VALID' | 'INVALID' | 'EXPIRED' | 'REVOKED' | 'VEHICLE_MISMATCH' | 'MANUAL_REVIEW';
+  result: 'VALID' | 'INVALID' | 'EXPIRED' | 'REVOKED' | 'VEHICLE_MISMATCH' | 'MANUAL_REVIEW' | 'NOT FOUND';
   message: string;
   pass_data?: VerificationResultData | null;
   verification_checks: VerificationChecks;
@@ -240,4 +246,126 @@ export interface DemoAccount {
   email: string;
   password: string;
   description: string;
+}
+
+export interface DocumentRequirementSpec {
+  key: string;
+  label: string;
+  required: boolean;
+  description?: string;
+}
+
+export interface ExemptionCategory {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  eligibility_requirements: string;
+  required_documents: DocumentRequirementSpec[];
+  validity_policy_type: 'FIXED_DAYS' | 'AUTHORITY_DEFINED' | 'ANNUAL' | string;
+  validity_days: number;
+  rule_reference: string;
+  applicant_instructions?: string;
+  authorized_department_id?: string | null;
+  authorized_department_name?: string | null;
+  authorized_department_code?: string | null;
+  authorized_reviewer_id?: string | null;
+  authorized_reviewer_name?: string | null;
+  authority_verified: boolean;
+  is_active: boolean;
+  created_at?: string;
+}
+
+export interface ExemptionApplicationDocument {
+  id: string;
+  application_id: string;
+  document_type_key: string;
+  document_label: string;
+  original_filename: string;
+  content_type: string;
+  file_size_bytes: number;
+  sha256_checksum: string;
+  created_at: string;
+}
+
+export interface ExemptionApplicationReview {
+  id: string;
+  application_id: string;
+  actor_id: string;
+  actor_name?: string;
+  actor_role: string;
+  action: string;
+  from_status?: string | null;
+  to_status: string;
+  comment?: string | null;
+  created_at: string;
+}
+
+export interface ExemptionApplication {
+  id: string;
+  application_number: string;
+  applicant_id: string;
+  applicant_username?: string;
+  applicant_rank?: string;
+  category_id: string;
+  category_name: string;
+  category_code: string;
+  rule_reference: string;
+  validity_policy_type: string;
+  validity_days: number;
+  required_documents: DocumentRequirementSpec[];
+  applicant_full_name: string;
+  contact_phone: string;
+  contact_email: string;
+  residential_address?: string;
+  identity_reference: string;
+  additional_details?: Record<string, any>;
+  status: 'DRAFT' | 'SUBMITTED' | 'UNDER_REVIEW' | 'NEEDS_INFORMATION' | 'APPROVED' | 'REJECTED';
+  reviewer_notes?: string | null;
+  info_request_reason?: string | null;
+  applicant_response?: string | null;
+  rejection_reason?: string | null;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  submitted_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  documents: ExemptionApplicationDocument[];
+  review_history: ExemptionApplicationReview[];
+  issued_credential?: {
+    id: string;
+    credential_code: string;
+    status: string;
+    valid_from: string;
+    valid_until: string;
+    issued_at: string;
+  } | null;
+}
+
+export interface LongTermCredential {
+  id: string;
+  credential_code: string;
+  application_id: string;
+  applicant_id: string;
+  applicant_name?: string;
+  applicant_username?: string;
+  category_id: string;
+  category_name: string;
+  category_code: string;
+  rule_reference: string;
+  issuing_department_id?: string | null;
+  issuing_authority_name: string;
+  validity_policy: string;
+  valid_from: string;
+  valid_until: string;
+  status: 'active' | 'revoked' | 'expired';
+  signature_algorithm: string;
+  key_id: string;
+  signature_hex: string;
+  qr_payload_encoded: string;
+  qr_data_url?: string;
+  issued_at: string;
+  revocation_reason?: string | null;
+  revocation_category?: string | null;
+  revoked_at?: string | null;
 }

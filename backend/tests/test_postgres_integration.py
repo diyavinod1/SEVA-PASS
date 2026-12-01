@@ -193,6 +193,8 @@ def test_e2e_pass_lifecycle_and_verification():
     headers_personnel = {"Authorization": f"Bearer {token_personnel}"}
 
     # 2. Submit Pass Application
+    from datetime import datetime, timezone, timedelta
+    now = datetime.now(timezone.utc)
     app_payload = {
         "department_id": "dept-wc-01",
         "vehicle_registration_number": "PB08-TEST-2026",
@@ -200,9 +202,9 @@ def test_e2e_pass_lifecycle_and_verification():
         "journey_origin": "Chandigarh Cantt",
         "journey_destination": "Ambala Air Base",
         "journey_purpose": "Operational Movement",
-        "journey_date": "2026-11-25",
-        "requested_start_time": "2026-11-25T06:00:00Z",
-        "requested_end_time": "2026-11-25T20:00:00Z",
+        "journey_date": now.strftime("%Y-%m-%d"),
+        "requested_start_time": (now + timedelta(hours=1)).isoformat(),
+        "requested_end_time": (now + timedelta(hours=12)).isoformat(),
         "eligibility_basis": "OFFICIAL_DUTY"
     }
     res_app = client.post("/api/passes/apply", json=app_payload, headers=headers_personnel)
