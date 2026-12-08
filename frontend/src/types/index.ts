@@ -171,6 +171,7 @@ export interface ExemptionApplication {
   resubmitted_at?: string;
   reviewed_at?: string;
   created_at: string;
+  required_documents?: DocumentRequirementSpec[];
   documents: ApplicationDocument[];
   review_history: ApplicationReviewHistoryItem[];
   review_flags?: ApplicationReviewFlag[];

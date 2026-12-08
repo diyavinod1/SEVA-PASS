@@ -14,7 +14,10 @@ import {
   Plus,
   Trash2,
   Flag,
+  MessageSquare,
+  Clock,
 } from 'lucide-react';
+import { SafeRichText } from '../../components/RichTextEditor';
 import {
   applicationsApi,
   auditApi,
@@ -506,9 +509,59 @@ export const CentralAdminPortal: React.FC = () => {
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-[#0C1728] hover:bg-slate-50"
                           >
                             <Download className="w-3.5 h-3.5" />
-                            {doc.document_label}: {doc.original_filename}
+                            <span>
+                              {doc.document_label}: {doc.original_filename}
+                            </span>
+                            {doc.is_current === false && (
+                              <span className="text-[10px] text-slate-400">(Replaced)</span>
+                            )}
                           </button>
                         ))}
+                      </div>
+                    )}
+
+                    {(app.info_request_reason || app.applicant_response) && (
+                      <div className="bg-sky-50/70 border border-sky-200 rounded-xl p-3.5 space-y-2">
+                        <div className="text-xs font-bold text-sky-950 uppercase flex items-center gap-1.5">
+                          <MessageSquare className="w-3.5 h-3.5" />
+                          Clarification Thread
+                        </div>
+                        {app.info_request_reason && (
+                          <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
+                            <strong>Admin Info Request:</strong> {app.info_request_reason}
+                          </div>
+                        )}
+                        {app.applicant_response && (
+                          <div className="bg-white border border-sky-200 rounded-lg p-2.5 space-y-1">
+                            <div className="text-[11px] font-semibold text-sky-900">
+                              Applicant Clarification Response:
+                            </div>
+                            <SafeRichText content={app.applicant_response} />
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {app.review_history && app.review_history.length > 0 && (
+                      <div className="pt-2 border-t border-slate-100 space-y-1">
+                        <div className="text-[11px] font-semibold text-slate-500 uppercase flex items-center gap-1">
+                          <Clock className="w-3 h-3" /> Status History
+                        </div>
+                        <div className="space-y-1">
+                          {app.review_history.map((h) => (
+                            <div key={h.id} className="text-xs text-slate-600 flex flex-wrap items-baseline gap-1.5">
+                              <span className="font-mono text-[11px] text-slate-400">
+                                {new Date(h.created_at).toLocaleString()}
+                              </span>
+                              <span className="font-semibold text-[#0C1728]">{h.to_status}</span>
+                              {h.comment && (
+                                <span className="inline-flex items-baseline gap-1">
+                                  — <SafeRichText content={h.comment} className="inline" />
+                                </span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>

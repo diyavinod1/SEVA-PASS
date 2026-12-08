@@ -20,6 +20,7 @@ import {
   notificationsApi,
 } from '../../services/api';
 import { LongTermCredentialCard } from '../../components/LongTermCredentialCard';
+import { RichTextEditor, SafeRichText, stripHtmlToText } from '../../components/RichTextEditor';
 import { ExemptionApplicationWizard } from './ExemptionApplicationWizard';
 import type {
   ExemptionApplication,
@@ -49,6 +50,8 @@ export const UserPortal: React.FC<UserPortalProps> = ({ user, onUserUpdated }) =
   const [respondingApp, setRespondingApp] = useState<ExemptionApplication | null>(null);
   const [responseText, setResponseText] = useState('');
   const [respondingBusy, setRespondingBusy] = useState(false);
+  const [modalDocKey, setModalDocKey] = useState('additional_clarification_doc');
+  const [modalUploading, setModalUploading] = useState(false);
 
   // Profile form state
   const [profileForm, setProfileForm] = useState({
@@ -113,9 +116,31 @@ export const UserPortal: React.FC<UserPortalProps> = ({ user, onUserUpdated }) =
     }
   };
 
+  const handleModalDocUpload = async (file?: File) => {
+    if (!file || !respondingApp) return;
+    setModalUploading(true);
+    setError(null);
+    try {
+      await applicationsApi.uploadDocument(respondingApp.id, modalDocKey, file);
+      const refreshed = await applicationsApi.my();
+      const updatedList = refreshed.applications || [];
+      setApplications(updatedList);
+      const updatedApp = updatedList.find((a) => a.id === respondingApp.id) || null;
+      setRespondingApp(updatedApp);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Document upload failed.');
+    } finally {
+      setModalUploading(false);
+    }
+  };
+
   const handleSubmitResponse = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!respondingApp) return;
+    if (stripHtmlToText(responseText).length < 2) {
+      setError('Please provide at least a brief clarification response.');
+      return;
+    }
     setRespondingBusy(true);
     setError(null);
     try {
@@ -368,6 +393,15 @@ export const UserPortal: React.FC<UserPortalProps> = ({ user, onUserUpdated }) =
                           </div>
                         )}
 
+                        {app.applicant_response && (
+                          <div className="bg-sky-50/70 border border-sky-200 rounded-xl p-3 space-y-1">
+                            <div className="text-[11px] font-semibold text-sky-900">
+                              Your Submitted Clarification:
+                            </div>
+                            <SafeRichText content={app.applicant_response} />
+                          </div>
+                        )}
+
                         {/* Status History */}
                         {app.review_history.length > 0 && (
                           <div className="pt-3 border-t border-slate-100 space-y-1.5">
@@ -385,6 +419,15 @@ export const UserPortal: React.FC<UserPortalProps> = ({ user, onUserUpdated }) =
                                 </div>
                               ))}
                             </div>
+                          </div>
+                        )}
+
+                        {app.applicant_response && (
+                          <div className="bg-sky-50/70 border border-sky-200 rounded-xl p-3 space-y-1">
+                            <div className="text-[11px] font-semibold text-sky-900">
+                              Your Submitted Clarification:
+                            </div>
+                            <SafeRichText content={app.applicant_response} />
                           </div>
                         )}
                       </div>
@@ -524,21 +567,81 @@ export const UserPortal: React.FC<UserPortalProps> = ({ user, onUserUpdated }) =
       {/* Respond Modal */}
       {respondingApp && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl">
+          <div className="bg-white rounded-2xl max-w-xl w-full p-6 space-y-4 shadow-xl max-h-[90vh] overflow-y-auto">
             <h3 className="text-lg font-bold text-[#0C1728]">
               Respond &amp; Resubmit ({respondingApp.application_number})
             </h3>
-            <p className="text-xs text-slate-600">{respondingApp.info_request_reason}</p>
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-900">
+              <strong>Admin Request:</strong> {respondingApp.info_request_reason}
+            </div>
+
             <form onSubmit={handleSubmitResponse} className="space-y-4">
-              <textarea
-                rows={4}
-                required
-                value={responseText}
-                onChange={(e) => setResponseText(e.target.value)}
-                placeholder="Provide the requested clarification or details..."
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
-              />
-              <div className="flex justify-end gap-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Clarification Response * (supports bold, italic, underline, lists &amp; links)
+                </label>
+                <RichTextEditor
+                  value={responseText}
+                  onChange={setResponseText}
+                  placeholder="Provide the requested clarification or details..."
+                />
+              </div>
+
+              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
+                <div className="text-xs font-semibold text-[#0C1728]">
+                  Attach Additional or Replacement Supporting Documents (Optional)
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                  <select
+                    value={modalDocKey}
+                    onChange={(e) => setModalDocKey(e.target.value)}
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                  >
+                    <option value="additional_clarification_doc">Additional Clarification Document</option>
+                    {(respondingApp.required_documents || []).map((d) => (
+                      <option key={d.key} value={d.key}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </select>
+                  <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#0C1728] hover:bg-slate-100 cursor-pointer shrink-0">
+                    {modalUploading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <FileUp className="w-3.5 h-3.5" />
+                    )}
+                    {modalUploading ? 'Uploading...' : 'Upload PDF / Image'}
+                    <input
+                      type="file"
+                      className="hidden"
+                      accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+                      disabled={modalUploading}
+                      onChange={(e) => handleModalDocUpload(e.target.files?.[0])}
+                    />
+                  </label>
+                </div>
+
+                {respondingApp.documents.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-semibold text-slate-500 uppercase">
+                      Attached Documents ({respondingApp.documents.length})
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {respondingApp.documents.map((doc) => (
+                        <span
+                          key={doc.id}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-slate-200 text-[11px] text-slate-700"
+                        >
+                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                          {doc.document_label}: {doc.original_filename}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setRespondingApp(null)}
@@ -548,8 +651,8 @@ export const UserPortal: React.FC<UserPortalProps> = ({ user, onUserUpdated }) =
                 </button>
                 <button
                   type="submit"
-                  disabled={respondingBusy}
-                  className="px-4 py-2 rounded-lg bg-[#0C1728] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  disabled={respondingBusy || modalUploading}
+                  className="px-4 py-2 rounded-lg bg-[#0C1728] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
                 >
                   {respondingBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   Submit Clarification
