@@ -250,4 +250,15 @@ GRANT ALL ON public.category_form_fields, public.category_document_requirements,
     public.signing_key_metadata, public.admin_mfa_settings,
     public.rate_limit_entries TO service_role;
 
+-- 6. Update verification_logs constraints for unified credential verification
+ALTER TABLE verification_logs DROP CONSTRAINT IF EXISTS verification_logs_pass_id_fkey;
+ALTER TABLE verification_logs DROP CONSTRAINT IF EXISTS verification_logs_verification_result_check;
+ALTER TABLE verification_logs
+    ADD CONSTRAINT verification_logs_verification_result_check
+    CHECK (verification_result IN (
+        'VALID', 'INVALID', 'INVALID SIGNATURE', 'EXPIRED', 'REVOKED',
+        'NOT_FOUND', 'NOT FOUND', 'NOT_YET_VALID',
+        'VEHICLE MISMATCH', 'VEHICLE_MISMATCH', 'REPLAY DETECTED', 'MANUAL REVIEW REQUIRED'
+    ));
+
 COMMIT;
