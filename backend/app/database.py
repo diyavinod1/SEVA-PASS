@@ -2,6 +2,7 @@ import sqlite3
 import json
 import uuid
 import re
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 from app.config import settings
@@ -205,10 +206,24 @@ def get_db_connection():
             )
 
     # Local SQLite mode (permitted exclusively in non-production when DB_MODE=sqlite)
-    conn = sqlite3.connect(settings.DATABASE_PATH)
+    conn = sqlite3.connect(settings.DATABASE_PATH, timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
+
+
+@contextmanager
+def get_db():
+    """Context-managed database connection that auto-commits on success and closes cleanly."""
+    conn = get_db_connection()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 def init_db():
     conn = get_db_connection()
@@ -504,6 +519,205 @@ def init_db():
     );
     """)
 
+    # 15. Dynamic Form Engine: category_form_fields
+    cursor.execute(f"""
+    CREATE TABLE IF NOT EXISTS category_form_fields (
+        id VARCHAR(64) PRIMARY KEY,
+        category_id VARCHAR(64) NOT NULL,
+        field_key VARCHAR(64) NOT NULL,
+        label VARCHAR(255) NOT NULL,
+        field_type VARCHAR(32) NOT NULL,
+        is_required {bool_type},
+        options_json {json_type},
+        validation_regex VARCHAR(255),
+        placeholder VARCHAR(255) DEFAULT '',
+        help_text TEXT DEFAULT '',
+        sort_order INT DEFAULT 0,
+        created_at {timestamp_type},
+        updated_at {timestamp_type},
+        UNIQUE(category_id, field_key)
+    );
+    """)
+
+    # 16. Category Document Requirements
+    cursor.execute(f"""
+    CREATE TABLE IF NOT EXISTS category_document_requirements (
+        id VARCHAR(64) PRIMARY KEY,
+        category_id VARCHAR(64) NOT NULL,
+        doc_key VARCHAR(64) NOT NULL,
+        label VARCHAR(255) NOT NULL,
+        description TEXT DEFAULT '',
+        is_required {bool_type},
+        allowed_mime_types_json {json_type},
+        max_size_bytes INT DEFAULT 5242880,
+        sort_order INT DEFAULT 0,
+        created_at {timestamp_type},
+        UNIQUE(category_id, doc_key)
+    );
+    """)
+
+    # 17. Dynamic Application Field Values
+    cursor.execute(f"""
+    CREATE TABLE IF NOT EXISTS application_field_values (
+        id VARCHAR(64) PRIMARY KEY,
+        application_id VARCHAR(64) NOT NULL,
+        field_key VARCHAR(64) NOT NULL,
+        field_value TEXT,
+        created_at {timestamp_type},
+        updated_at {timestamp_type},
+        UNIQUE(application_id, field_key)
+    );
+    """)
+
+    # 18. Application Status History
+    cursor.execute(f"""
+    CREATE TABLE IF NOT EXISTS application_status_history (
+        id VARCHAR(64) PRIMARY KEY,
+        application_id VARCHAR(64) NOT NULL,
+        from_status VARCHAR(32),
+        to_status VARCHAR(32) NOT NULL,
+        actor_id VARCHAR(64) NOT NULL,
+        actor_role VARCHAR(32) NOT NULL,
+        reason TEXT DEFAULT '',
+        notes TEXT DEFAULT '',
+        created_at {timestamp_type}
+    );
+    """)
+
+    # 19. Rule-Based Anomaly & Review Flags
+    cursor.execute(f"""
+    CREATE TABLE IF NOT EXISTS application_review_flags (
+        id VARCHAR(64) PRIMARY KEY,
+        application_id VARCHAR(64) NOT NULL,
+        flag_code VARCHAR(64) NOT NULL,
+        severity VARCHAR(16) NOT NULL DEFAULT 'MEDIUM',
+        reason TEXT NOT NULL,
+        is_resolved {bool_type.replace('TRUE', 'FALSE').replace('1', '0')},
+        resolved_by VARCHAR(64),
+        resolution_note TEXT DEFAULT '',
+        created_at {timestamp_type},
+        resolved_at {timestamp_type}
+    );
+    """)
+
+    # 20. OCR / AI Document Extractions
+    cursor.execute(f"""
+    CREATE TABLE IF NOT EXISTS document_extractions (
+        id VARCHAR(64) PRIMARY KEY,
+        document_id VARCHAR(64) NOT NULL,
+        application_id VARCHAR(64) NOT NULL,
+        provider_name VARCHAR(64) NOT NULL,
+        model_version VARCHAR(64) NOT NULL,
+        extracted_fields_json {json_type},
+        confidence_score REAL DEFAULT 0.0,
+        mismatches_json {json_type},
+        missing_fields_json {json_type},
+        review_recommendation TEXT DEFAULT '',
+        admin_corrected_fields_json {json_type},
+        reviewed_by VARCHAR(64),
+        created_at {timestamp_type},
+        updated_at {timestamp_type}
+    );
+    """)
+
+    # 21. Credential Renewals
+    cursor.execute(f"""
+    CREATE TABLE IF NOT EXISTS credential_renewals (
+        id VARCHAR(64) PRIMARY KEY,
+        previous_credential_id VARCHAR(64) NOT NULL,
+        renewal_application_id VARCHAR(64) NOT NULL,
+        applicant_id VARCHAR(64) NOT NULL,
+        status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
+        created_at {timestamp_type},
+        updated_at {timestamp_type}
+    );
+    """)
+
+    # 22. In-App Notifications
+    cursor.execute(f"""
+    CREATE TABLE IF NOT EXISTS notifications (
+        id VARCHAR(64) PRIMARY KEY,
+        user_id VARCHAR(64) NOT NULL,
+        title VARCHAR(255) NOT NULL,
+        message TEXT NOT NULL,
+        notification_type VARCHAR(64) NOT NULL,
+        related_entity_type VARCHAR(64),
+        related_entity_id VARCHAR(64),
+        is_read {bool_type.replace('TRUE', 'FALSE').replace('1', '0')},
+        created_at {timestamp_type}
+    );
+    """)
+
+    # 23. Signing Key Metadata
+    cursor.execute(f"""
+    CREATE TABLE IF NOT EXISTS signing_key_metadata (
+        key_id VARCHAR(64) PRIMARY KEY,
+        algorithm VARCHAR(64) NOT NULL DEFAULT 'Ed25519 (RFC 8032)',
+        public_key_hex VARCHAR(128) NOT NULL,
+        status VARCHAR(32) NOT NULL DEFAULT 'active',
+        created_at {timestamp_type},
+        retired_at {timestamp_type}
+    );
+    """)
+
+    # 24. Admin TOTP MFA Settings
+    cursor.execute(f"""
+    CREATE TABLE IF NOT EXISTS admin_mfa_settings (
+        user_id VARCHAR(64) PRIMARY KEY,
+        totp_secret_encrypted TEXT NOT NULL,
+        recovery_codes_hashes_json {json_type} NOT NULL,
+        is_enabled {bool_type.replace('TRUE', 'FALSE').replace('1', '0')},
+        enabled_at {timestamp_type},
+        updated_at {timestamp_type}
+    );
+    """)
+
+    # 25. Shared DB-Backed Rate Limiting Table
+    cursor.execute(f"""
+    CREATE TABLE IF NOT EXISTS rate_limit_entries (
+        bucket_key VARCHAR(255) PRIMARY KEY,
+        request_count INT NOT NULL DEFAULT 1,
+        window_start {timestamp_type}
+    );
+    """)
+
+    # Safe additive column upgrades for existing databases
+    _additive_columns = [
+        ("exemption_categories", "legal_reference", "TEXT DEFAULT ''"),
+        ("exemption_categories", "source_url", "TEXT DEFAULT ''"),
+        ("exemption_categories", "last_verified_date", "TIMESTAMPTZ DEFAULT NOW()" if is_pg else "TEXT"),
+        ("exemption_categories", "verified_by", "VARCHAR(64)"),
+        ("exemption_categories", "approval_status", "VARCHAR(32) DEFAULT 'PENDING_VERIFICATION'"),
+        ("exemption_categories", "requires_vehicle", bool_type.replace('TRUE', 'FALSE').replace('1', '0')),
+        ("exemption_categories", "required_declarations_json", f"{json_type} DEFAULT '[]'"),
+        ("exemption_categories", "allow_renewal", bool_type),
+        ("exemption_categories", "is_other_category", bool_type.replace('TRUE', 'FALSE').replace('1', '0')),
+        ("exemption_categories", "additional_conditions", "TEXT DEFAULT ''"),
+        ("exemption_applications", "manual_assessment_required", bool_type.replace('TRUE', 'FALSE').replace('1', '0')),
+        ("exemption_applications", "vehicle_registration_number", "VARCHAR(64)"),
+        ("exemption_applications", "resubmitted_at", "TIMESTAMPTZ" if is_pg else "TEXT"),
+        ("exemption_application_documents", "is_current", bool_type),
+        ("exemption_application_documents", "replaced_by_doc_id", "VARCHAR(64)"),
+        ("long_term_credentials", "vehicle_registration_number", "VARCHAR(64)"),
+        ("long_term_credentials", "conditions", "TEXT DEFAULT ''"),
+        ("long_term_credentials", "is_non_expiring", bool_type.replace('TRUE', 'FALSE').replace('1', '0')),
+    ]
+    if is_pg:
+        for tbl, col, col_def in _additive_columns:
+            cursor.execute(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS {col} {col_def};")
+    else:
+        for tbl, col, col_def in _additive_columns:
+            cursor.execute(f"PRAGMA table_info({tbl});")
+            existing_cols = {r["name"] for r in cursor.fetchall()}
+            if col not in existing_cols:
+                cursor.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} {col_def};")
+
+    # Safe Role Migration: PERSONNEL -> USER, DEPARTMENT_HEAD/TOLL_OPERATOR -> LEGACY_DISABLED
+    # Never grants CENTRAL_ADMIN during migration.
+    cursor.execute("UPDATE profiles SET role = 'USER', account_type = 'user' WHERE UPPER(role) = 'PERSONNEL';")
+    cursor.execute("UPDATE profiles SET role = 'CENTRAL_ADMIN', account_type = 'central_admin' WHERE UPPER(role) IN ('ADMIN', 'SUPER_ADMIN');")
+    cursor.execute("UPDATE profiles SET role = 'LEGACY_DISABLED', account_type = 'legacy_disabled' WHERE UPPER(role) IN ('DEPARTMENT_HEAD', 'DEPT_HEAD', 'DEPARTMENT_ADMIN', 'TOLL_OPERATOR', 'MEMBER');")
+
     # Indexes
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_profiles_username ON profiles(username);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_profiles_email ON profiles(email);")
@@ -520,9 +734,15 @@ def init_db():
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_exemption_apps_cat ON exemption_applications(category_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_exemption_apps_status ON exemption_applications(status);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_exemption_docs_app ON exemption_application_documents(application_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_exemption_docs_sha256 ON exemption_application_documents(sha256_checksum);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_exemption_reviews_app ON exemption_application_reviews(application_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_ltc_code ON long_term_credentials(credential_code);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_ltc_applicant ON long_term_credentials(applicant_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_cat_form_fields_cat ON category_form_fields(category_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_app_field_vals_app ON application_field_values(application_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_app_status_hist_app ON application_status_history(application_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_app_flags_app ON application_review_flags(application_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id);")
 
     conn.commit()
     conn.close()

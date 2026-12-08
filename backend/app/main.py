@@ -8,14 +8,13 @@ from app.seed import seed_database
 from app.supabase_client import supabase_client
 from app.routers import (
     auth_routes,
-    departments_routes,
-    passes_routes,
     verification_routes,
     stats_routes,
     audit_routes,
     exemption_categories_routes,
     exemption_applications_routes,
-    credentials_routes
+    credentials_routes,
+    notifications_routes
 )
 
 @asynccontextmanager
@@ -50,14 +49,13 @@ app.add_middleware(
 
 # Register API Routers
 app.include_router(auth_routes.router)
-app.include_router(departments_routes.router)
-app.include_router(passes_routes.router)
 app.include_router(verification_routes.router)
 app.include_router(stats_routes.router)
 app.include_router(audit_routes.router)
 app.include_router(exemption_categories_routes.router)
 app.include_router(exemption_applications_routes.router)
 app.include_router(credentials_routes.router)
+app.include_router(notifications_routes.router)
 
 @app.get("/")
 def root_endpoint():

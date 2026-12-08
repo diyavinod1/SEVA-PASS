@@ -3,7 +3,8 @@ from typing import Optional, List, Dict, Any
 
 # Authentication
 class LoginRequest(BaseModel):
-    username_or_email: str
+    username_or_email: Optional[str] = None
+    username: Optional[str] = None
     password: str
 
 class PersonnelRegisterRequest(BaseModel):
@@ -165,6 +166,14 @@ class ExemptionCategoryCreate(BaseModel):
     authorized_reviewer_id: Optional[str] = None
     authority_verified: bool = False
     is_active: bool = False
+    legal_reference: Optional[str] = ""
+    source_url: Optional[str] = ""
+    requires_vehicle: bool = False
+    required_declarations: List[str] = Field(default_factory=list)
+    allow_renewal: bool = True
+    is_other_category: bool = False
+    additional_conditions: Optional[str] = ""
+    form_fields: List["CategoryFormFieldSpec"] = Field(default_factory=list)
 
 
 class ExemptionCategoryUpdate(BaseModel):
@@ -180,6 +189,27 @@ class ExemptionCategoryUpdate(BaseModel):
     authorized_reviewer_id: Optional[str] = None
     authority_verified: Optional[bool] = None
     is_active: Optional[bool] = None
+    legal_reference: Optional[str] = None
+    source_url: Optional[str] = None
+    approval_status: Optional[str] = None
+    requires_vehicle: Optional[bool] = None
+    required_declarations: Optional[List[str]] = None
+    allow_renewal: Optional[bool] = None
+    is_other_category: Optional[bool] = None
+    additional_conditions: Optional[str] = None
+    form_fields: Optional[List["CategoryFormFieldSpec"]] = None
+
+
+class CategoryFormFieldSpec(BaseModel):
+    field_key: str = Field(..., min_length=1, max_length=64)
+    label: str = Field(..., min_length=1, max_length=255)
+    field_type: str = Field(..., pattern="^(text|textarea|date|dropdown|radio|checkbox|vehicle_reg|file|number|email|phone)$")
+    is_required: bool = True
+    options: List[str] = Field(default_factory=list)
+    validation_regex: Optional[str] = None
+    placeholder: Optional[str] = ""
+    help_text: Optional[str] = ""
+    sort_order: int = 0
 
 
 class ExemptionApplicationCreate(BaseModel):
@@ -189,7 +219,9 @@ class ExemptionApplicationCreate(BaseModel):
     contact_email: str = Field(..., min_length=3)
     residential_address: Optional[str] = ""
     identity_reference: str = Field(..., min_length=2)
+    vehicle_registration_number: Optional[str] = None
     additional_details: Optional[Dict[str, Any]] = None
+    dynamic_field_values: Optional[Dict[str, Any]] = None
     submit_immediately: bool = False
 
 
@@ -197,7 +229,9 @@ class ExemptionApplicationRespondRequest(BaseModel):
     applicant_response: str = Field(..., min_length=2)
     residential_address: Optional[str] = None
     identity_reference: Optional[str] = None
+    vehicle_registration_number: Optional[str] = None
     additional_details: Optional[Dict[str, Any]] = None
+    dynamic_field_values: Optional[Dict[str, Any]] = None
 
 
 class ExemptionApplicationReviewRequest(BaseModel):
@@ -207,9 +241,41 @@ class ExemptionApplicationReviewRequest(BaseModel):
     rejection_reason: Optional[str] = None
     valid_from: Optional[str] = None
     valid_until: Optional[str] = None
+    conditions: Optional[str] = None
+    is_non_expiring: bool = False
 
 
 class CredentialRevocationRequest(BaseModel):
     credential_id: str
     reason: str = Field(..., min_length=3)
     category: Optional[str] = "Administrative Cancellation"
+
+
+class UserRegisterRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=64)
+    password: str = Field(..., min_length=8, max_length=128)
+    full_name: str = Field(..., min_length=2, max_length=255)
+    email: str = Field(..., min_length=5, max_length=255)
+    phone: str = Field(..., min_length=5, max_length=32)
+    residential_address: Optional[str] = ""
+
+
+class UserProfileUpdate(BaseModel):
+    full_name: Optional[str] = Field(None, min_length=2, max_length=255)
+    email: Optional[str] = Field(None, min_length=5, max_length=255)
+    phone: Optional[str] = Field(None, min_length=5, max_length=32)
+    residential_address: Optional[str] = None
+
+
+class MFASetupVerifyRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=12)
+
+
+class MFALoginVerifyRequest(BaseModel):
+    mfa_challenge_token: str
+    code: str = Field(..., min_length=4, max_length=24)
+    use_recovery_code: bool = False
+
+
+class MFADisableRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=24)

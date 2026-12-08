@@ -1,4 +1,5 @@
 import os
+import secrets
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from dotenv import load_dotenv
@@ -49,8 +50,8 @@ def _mask_url(url: Optional[str]) -> str:
 
 class Settings:
     PROJECT_NAME: str = "SEVA PASS"
-    VERSION: str = "2.0.0"
-    DESCRIPTION: str = "Secure Electronic Verification and Authorisation for Military Toll Exemptions"
+    VERSION: str = "3.0.0"
+    DESCRIPTION: str = "Secure Electronic Verification and Authorisation Platform"
     
     BASE_DIR: Path = BASE_DIR
     ENV_FILE_PATH: Optional[Path] = env_file_loaded
@@ -85,8 +86,23 @@ class Settings:
     PRIVATE_UPLOAD_DIR: Path = Path(os.getenv("PRIVATE_UPLOAD_DIR", str(BASE_DIR / "private_uploads")))
     MAX_UPLOAD_SIZE_BYTES: int = int(os.getenv("MAX_UPLOAD_SIZE_BYTES", str(5 * 1024 * 1024)))
 
-    # JWT Authentication
-    JWT_SECRET: str = os.getenv("JWT_SECRET", "seva-pass-production-auth-secret-key-ed25519-2026")
+    @staticmethod
+    def resolve_jwt_secret(environment: str, raw_jwt_secret: str) -> str:
+        raw = (raw_jwt_secret or "").strip()
+        if (environment or "development").lower() == "production":
+            if not raw or len(raw) < 24 or "seva-pass-production-auth-secret" in raw:
+                raise RuntimeError(
+                    "[CRITICAL SECURITY CONFIGURATION ERROR] "
+                    "A strong, unique JWT_SECRET (>= 24 chars) must be explicitly configured in production."
+                )
+            return raw
+        return raw if raw else secrets.token_urlsafe(32)
+
+    # JWT Authentication (Fail-closed in production; ephemeral in dev if unset)
+    JWT_SECRET: str = resolve_jwt_secret(
+        os.getenv("ENVIRONMENT", "development"),
+        os.getenv("JWT_SECRET", ""),
+    )
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24)))
     
@@ -95,10 +111,16 @@ class Settings:
     ED25519_PRIVATE_KEY_HEX: str = os.getenv("ED25519_PRIVATE_KEY_HEX", "").strip()
     ED25519_PRIVATE_KEY_PEM: str = os.getenv("ED25519_PRIVATE_KEY_PEM", "").strip()
     
-    # Initial / Default System Admin Bootstrap
+    # Initial System Admin Bootstrap (No hardcoded predictable password)
     DEFAULT_ADMIN_USERNAME: str = os.getenv("SEVA_ADMIN_USER", "admin")
-    DEFAULT_ADMIN_PASSWORD: str = os.getenv("SEVA_ADMIN_PASS", "SevaAdm!n#2026$Drdo")
+    DEFAULT_ADMIN_PASSWORD: str = os.getenv("SEVA_ADMIN_PASS", "").strip()
     DEFAULT_ADMIN_EMAIL: str = os.getenv("SEVA_ADMIN_EMAIL", "admin@sevapass.internal")
+
+    # Shared Rate Limiting & OCR Provider
+    RATE_LIMIT_LOGIN_PER_MIN: int = int(os.getenv("RATE_LIMIT_LOGIN_PER_MIN", "15"))
+    RATE_LIMIT_REGISTER_PER_MIN: int = int(os.getenv("RATE_LIMIT_REGISTER_PER_MIN", "10"))
+    RATE_LIMIT_VERIFY_PER_MIN: int = int(os.getenv("RATE_LIMIT_VERIFY_PER_MIN", "60"))
+    OCR_PROVIDER: str = os.getenv("OCR_PROVIDER", "none").strip().lower()
 
     # Demo accounts toggle (disabled by default in production)
     ENABLE_DEMO_ACCOUNTS: bool = os.getenv(

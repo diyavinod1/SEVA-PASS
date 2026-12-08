@@ -1,176 +1,190 @@
 import React, { useState } from 'react';
-import {
-  ShieldCheck,
-  Lock,
-  User,
-  Eye,
-  EyeOff,
-  ArrowRight,
-  AlertCircle,
-  Sparkles,
-  LogIn
-} from 'lucide-react';
-import { api, setAuthToken } from '../services/api';
-import { AuthResponse } from '../types';
+import { ShieldCheck, KeyRound, AlertCircle, Loader2, ArrowLeft } from 'lucide-react';
+import { authApi, setAuthSession } from '../services/api';
+import type { UserProfile } from '../types';
+import type { RoutePath } from '../components/Navbar';
 
 interface LoginPageProps {
-  onLoginSuccess: (authData: AuthResponse) => void;
-  onNavigateRegister: () => void;
-  onNavigateHome: () => void;
+  onLoginSuccess: (user: UserProfile) => void;
+  onNavigate: (route: RoutePath) => void;
 }
 
-export const LoginPage: React.FC<LoginPageProps> = ({
-  onLoginSuccess,
-  onNavigateRegister,
-  onNavigateHome
-}) => {
-  const [username, setUsername] = useState('');
+export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, onNavigate }) => {
+  const [usernameOrEmail, setUsernameOrEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [mfaChallengeToken, setMfaChallengeToken] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!username.trim() || !password) {
-      setErrorMessage('Please enter both your username and password.');
-      return;
-    }
-
-    setIsLoading(true);
-    setErrorMessage(null);
-
+    setError(null);
+    setLoading(true);
     try {
-      const response = await api.login({
-        username_or_email: username.trim(),
-        password
-      });
-
-      setAuthToken(response.access_token);
-      onLoginSuccess(response);
-    } catch (err: any) {
-      setErrorMessage(err.message || 'Authentication failed. Please verify your credentials.');
+      const res = await authApi.login(usernameOrEmail.trim(), password);
+      if (res.mfa_required && res.mfa_challenge_token) {
+        setMfaChallengeToken(res.mfa_challenge_token);
+        setMfaCode('');
+      } else if (res.access_token && res.user) {
+        setAuthSession(res.access_token, res.user);
+        onLoginSuccess(res.user);
+      } else {
+        setError('Unexpected authentication response.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Sign in failed.');
     } finally {
-      setIsLoading(false);
+      setLoading(false);
+    }
+  };
+
+  const handleMfaSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mfaChallengeToken) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await authApi.verifyMfaLogin(mfaChallengeToken, mfaCode.trim(), useRecoveryCode);
+      if (res.access_token && res.user) {
+        setAuthSession(res.access_token, res.user);
+        onLoginSuccess(res.user);
+      } else {
+        setError('MFA verification failed.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Invalid verification code.');
+    } finally {
+      setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-[75vh] flex items-center justify-center py-10 px-4 sm:px-6">
-      <div className="w-full max-w-md space-y-6">
-        {/* Card */}
-        <div className="bg-white rounded-2xl border border-[#CBD5E1] shadow-card p-8 sm:p-10 space-y-6">
-          {/* Header */}
-          <div className="text-center space-y-2">
-            <div
-              className="w-12 h-12 rounded-xl bg-[#14243A] flex items-center justify-center text-[#B99A62] mx-auto shadow-sm cursor-pointer"
-              onClick={onNavigateHome}
-            >
-              <ShieldCheck className="w-6 h-6 text-[#B99A62]" />
-            </div>
-            <h2 className="text-2xl font-bold tracking-tight text-[#14243A]">
-              Sign in to SEVA PASS
-            </h2>
-            <p className="text-xs text-[#64748B]">
-              Enter your credentials to access your authorised portal.
-            </p>
+    <div className="max-w-md mx-auto px-4 py-12">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-7 space-y-6">
+        <div className="space-y-2 text-center">
+          <div className="w-12 h-12 rounded-xl bg-[#0C1728] text-[#B99A62] flex items-center justify-center mx-auto">
+            {mfaChallengeToken ? <KeyRound className="w-6 h-6" /> : <ShieldCheck className="w-6 h-6" />}
           </div>
+          <h1 className="text-xl font-bold text-[#0C1728]">
+            {mfaChallengeToken ? 'Two-Factor Authentication' : 'Sign In to SEVA PASS'}
+          </h1>
+          <p className="text-xs text-slate-500">
+            {mfaChallengeToken
+              ? 'Enter your authenticator 6-digit code or a single-use recovery code.'
+              : 'Access your Applicant Portal or Central Administration Console.'}
+          </p>
+        </div>
 
-          {/* Error Message */}
-          {errorMessage && (
-            <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-[#C44747] flex items-start gap-2.5 animate-in fade-in">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
+        {error && (
+          <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-xl px-4 py-3 text-xs flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+        )}
 
-          {/* Form: Exactly 2 fields */}
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {/* Field 1: Username or Email */}
+        {!mfaChallengeToken ? (
+          <form onSubmit={handlePasswordSubmit} className="space-y-4">
             <div>
-              <label className="text-xs font-semibold text-[#14243A] block mb-1.5">
-                Username or Registered Email
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Username or Email
               </label>
-              <div className="relative">
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. priya.sharma"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-[#CBD5E1] text-xs focus:outline-hidden focus:border-[#14243A] bg-[#F7F7F3]"
-                  autoFocus
-                />
-                <User className="w-4 h-4 text-[#64748B] absolute left-3.5 top-3" />
-              </div>
+              <input
+                type="text"
+                required
+                value={usernameOrEmail}
+                onChange={(e) => setUsernameOrEmail(e.target.value)}
+                placeholder="Enter username or email"
+                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#0C1728]"
+              />
             </div>
 
-            {/* Field 2: Password with Show/Hide toggle */}
             <div>
-              <label className="text-xs font-semibold text-[#14243A] block mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Password
               </label>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  placeholder="Enter your password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-[#CBD5E1] text-xs focus:outline-hidden focus:border-[#14243A] bg-[#F7F7F3]"
-                />
-                <Lock className="w-4 h-4 text-[#64748B] absolute left-3.5 top-3" />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3.5 top-3 text-[#64748B] hover:text-[#14243A]"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
+              <input
+                type="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter password"
+                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#0C1728]"
+              />
             </div>
 
-            {/* Remember Me */}
-            <div className="flex items-center justify-between pt-1">
-              <label className="flex items-center gap-2 cursor-pointer text-xs text-[#64748B]">
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(e) => setRememberMe(e.target.checked)}
-                  className="rounded border-[#CBD5E1] text-[#14243A] focus:ring-0"
-                />
-                <span>Remember me</span>
-              </label>
-            </div>
-
-            {/* Submit Button */}
             <button
               type="submit"
-              disabled={isLoading}
-              className="w-full py-3 rounded-xl font-semibold text-xs bg-[#14243A] text-white hover:bg-[#0C1728] transition-all shadow-xs flex items-center justify-center gap-2 disabled:opacity-50 mt-2"
+              disabled={loading}
+              className="w-full py-2.5 rounded-lg bg-[#0C1728] text-white font-semibold text-sm hover:bg-slate-800 disabled:opacity-60 inline-flex items-center justify-center gap-2 transition-colors"
             >
-              {isLoading ? (
-                <span>Authenticating...</span>
-              ) : (
-                <>
-                  <LogIn className="w-4 h-4 text-[#B99A62]" />
-                  <span>Sign In</span>
-                </>
-              )}
+              {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+              Sign In
             </button>
           </form>
+        ) : (
+          <form onSubmit={handleMfaSubmit} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                {useRecoveryCode ? 'Single-Use Recovery Code' : '6-Digit Authenticator Code'}
+              </label>
+              <input
+                type="text"
+                required
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value)}
+                placeholder={useRecoveryCode ? 'XXXX-XXXX' : '000000'}
+                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 font-mono text-sm tracking-widest focus:outline-none focus:ring-2 focus:ring-[#0C1728]"
+              />
+            </div>
 
-          {/* Registration link */}
-          <div className="pt-4 border-t border-[#E2E8F0] text-center text-xs text-[#64748B]">
-            <span>Are you a military personnel without an account? </span>
+            <div className="flex items-center justify-between text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setUseRecoveryCode(!useRecoveryCode);
+                  setMfaCode('');
+                  setError(null);
+                }}
+                className="text-[#0C1728] font-semibold hover:underline"
+              >
+                {useRecoveryCode ? 'Use authenticator code instead' : 'Use a recovery code'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMfaChallengeToken(null);
+                  setMfaCode('');
+                  setError(null);
+                }}
+                className="text-slate-500 hover:text-slate-800 inline-flex items-center gap-1"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Back
+              </button>
+            </div>
+
             <button
-              onClick={onNavigateRegister}
-              className="font-semibold text-[#14243A] hover:text-[#B99A62] transition-colors"
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 rounded-lg bg-[#0C1728] text-white font-semibold text-sm hover:bg-slate-800 disabled:opacity-60 inline-flex items-center justify-center gap-2 transition-colors"
             >
-              Create Account
+              {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+              Verify &amp; Continue
             </button>
-          </div>
+          </form>
+        )}
+
+        <div className="pt-3 border-t border-slate-100 text-center text-xs text-slate-600">
+          Need an applicant account?{' '}
+          <button
+            type="button"
+            onClick={() => onNavigate('register')}
+            className="font-semibold text-[#0C1728] hover:underline"
+          >
+            Register here
+          </button>
         </div>
       </div>
     </div>

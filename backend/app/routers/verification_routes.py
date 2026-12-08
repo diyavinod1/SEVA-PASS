@@ -7,6 +7,7 @@ from app.database import get_db_connection, log_audit
 from app.crypto import signer
 from app.auth import get_current_user_optional, get_current_user, require_admin
 from app.config import settings
+from app.rate_limit import check_rate_limit, get_client_ip
 from app.models import (
     PublicVerificationRequest,
     VerificationResponse,
@@ -42,6 +43,7 @@ def verify_pass_publicly(
     verifies validity period, revocation status, vehicle binding, and statutory basis.
     Strictly redacts sensitive PII (no service numbers, phone numbers, or passwords).
     """
+    check_rate_limit(f"verify:{get_client_ip(request)}", settings.RATE_LIMIT_VERIFY_PER_MIN, 60)
     conn = get_db_connection()
     cursor = conn.cursor()
 
@@ -170,7 +172,7 @@ def verify_pass_publicly(
     if not pass_code_to_check:
         return record_and_return("INVALID", "No pass identifier or QR payload was provided.")
 
-    if pass_code_to_check.upper().startswith("SEVA-LTC-"):
+    if pass_code_to_check.upper().startswith(("SEVA-LTC-", "SEVA-CRED-")):
         is_long_term_credential = True
 
     if is_long_term_credential:
@@ -186,7 +188,7 @@ def verify_pass_publicly(
         """, (pass_code_to_check.upper(),))
         ltc_row = cursor.fetchone()
         if not ltc_row:
-            return record_and_return("NOT FOUND", f"Long-term credential '{pass_code_to_check}' was not found in the SEVA PASS registry.")
+            return record_and_return("NOT_FOUND", f"Credential '{pass_code_to_check}' was not found in the SEVA PASS registry.")
 
         cred = dict(ltc_row)
         checks["pass_found"] = True
@@ -304,8 +306,27 @@ def verify_pass_publicly(
             )
         checks["not_revoked"] = True
 
-        # Check Validity Window
-        if dt_db_from > now or dt_db_until < now or cred["status"] == "expired":
+        # Check Validity Window (NOT_YET_VALID vs EXPIRED)
+        if dt_db_from > now:
+            checks["not_expired"] = False
+            return record_and_return(
+                "NOT_YET_VALID",
+                f"Credential validity has not started yet. Valid from {dt_db_from.strftime('%d %b %Y, %H:%M UTC')}.",
+                pass_data={
+                    "credential_type": "LONG_TERM_EXEMPTION",
+                    "pass_code": cred["credential_code"],
+                    "credential_code": cred["credential_code"],
+                    "category_name": cred["category_name"],
+                    "category_code": cred["category_code"],
+                    "department_name": cred["issuing_authority_name"],
+                    "valid_from": dt_db_from.isoformat(),
+                    "valid_until": dt_db_until.isoformat(),
+                },
+                pass_id=cred["id"],
+                pass_code=cred["credential_code"],
+            )
+
+        if (not bool(cred.get("is_non_expiring"))) and (dt_db_until < now or cred["status"] == "expired"):
             checks["not_expired"] = False
             return record_and_return(
                 "EXPIRED",
@@ -325,6 +346,29 @@ def verify_pass_publicly(
             )
         checks["not_expired"] = True
         checks["statutory_basis_established"] = bool(cred.get("rule_reference"))
+
+        # Check Vehicle Binding if credential has a bound vehicle and scanned_vehicle_reg is provided
+        bound_vehicle = (cred.get("vehicle_registration_number") or "").strip()
+        if bound_vehicle and req.scanned_vehicle_reg:
+            norm_bound = "".join(bound_vehicle.upper().split())
+            norm_scan = "".join(req.scanned_vehicle_reg.upper().split())
+            if norm_bound != norm_scan:
+                checks["vehicle_matched"] = False
+                return record_and_return(
+                    "VEHICLE_MISMATCH",
+                    f"Vehicle registration mismatch. Credential is bound to '{bound_vehicle}', scanned '{req.scanned_vehicle_reg}'.",
+                    pass_data={
+                        "credential_type": "LONG_TERM_EXEMPTION",
+                        "pass_code": cred["credential_code"],
+                        "credential_code": cred["credential_code"],
+                        "category_name": cred["category_name"],
+                        "category_code": cred["category_code"],
+                        "department_name": cred["issuing_authority_name"],
+                    },
+                    pass_id=cred["id"],
+                    pass_code=cred["credential_code"],
+                    auth_v=bound_vehicle,
+                )
 
         # Return minimal verification details (NO applicant PII or document data)
         return record_and_return(

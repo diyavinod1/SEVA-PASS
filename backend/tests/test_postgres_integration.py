@@ -173,131 +173,177 @@ def test_postgres_sql_adapter_boolean_and_insert():
 
 def test_e2e_pass_lifecycle_and_verification():
     """
-    Executes complete end-to-end workflow:
-    1. Login as Personnel (priya.sharma).
-    2. Submit a pass application for Western Command.
-    3. Login as Department Head (head.western).
-    4. Approve pass application -> Generates Ed25519 digital signature.
-    5. Retrieve issued pass details and pass code.
-    6. Verify pass using public verification endpoint (/api/verification/verify-public).
-    7. Vehicle mismatch detection.
-    8. Tampered payload signature failure.
+    Executes complete end-to-end workflow on the unified platform:
+    1. Register USER applicant.
+    2. Central Admin verifies & activates an exemption category.
+    3. USER creates and submits an exemption application.
+    4. Central Admin approves -> Generates Ed25519 digital signature.
+    5. Verify credential via public verification endpoint (/api/verification/verify-public).
+    6. Tampered payload signature failure.
     """
-    # 1. Login as Personnel
-    res_login = client.post("/api/auth/login", json={
-        "username_or_email": "priya.sharma",
-        "password": "PriyaPass#2026$Duty"
-    })
-    assert res_login.status_code == 200, res_login.text
-    token_personnel = res_login.json()["access_token"]
-    headers_personnel = {"Authorization": f"Bearer {token_personnel}"}
+    import secrets as _sec
+    from app.auth import hash_password
+    from app.rate_limit import reset_rate_limit
 
-    # 2. Submit Pass Application
-    from datetime import datetime, timezone, timedelta
-    now = datetime.now(timezone.utc)
-    app_payload = {
-        "department_id": "dept-wc-01",
-        "vehicle_registration_number": "PB08-TEST-2026",
-        "vehicle_type": "Light Tactical Vehicle",
-        "journey_origin": "Chandigarh Cantt",
-        "journey_destination": "Ambala Air Base",
-        "journey_purpose": "Operational Movement",
-        "journey_date": now.strftime("%Y-%m-%d"),
-        "requested_start_time": (now + timedelta(hours=1)).isoformat(),
-        "requested_end_time": (now + timedelta(hours=12)).isoformat(),
-        "eligibility_basis": "OFFICIAL_DUTY"
-    }
-    res_app = client.post("/api/passes/apply", json=app_payload, headers=headers_personnel)
+    admin_pw = "PgTestAdmin!2026"
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute("SELECT id, username FROM profiles WHERE role = 'CENTRAL_ADMIN' LIMIT 1")
+    a_row = cur.fetchone()
+    if not a_row:
+        cur.execute(
+            "INSERT INTO profiles (id, username, email, password_hash, full_name, service_category, service_number, role, is_active) VALUES ('pg-admin-01', 'pg_admin', 'pg_admin@sevapass.local', ?, 'PG Admin', 'Platform', 'ADMIN-PG', 'CENTRAL_ADMIN', TRUE)",
+            (hash_password(admin_pw),),
+        )
+        admin_uname = "pg_admin"
+    else:
+        cur.execute("UPDATE profiles SET password_hash = ? WHERE id = ?", (hash_password(admin_pw), a_row["id"]))
+        admin_uname = a_row["username"]
+    conn.commit()
+    conn.close()
+
+    reset_rate_limit("login:testclient")
+    res_admin = client.post("/api/auth/login", json={"username_or_email": admin_uname, "password": admin_pw})
+    assert res_admin.status_code == 200, res_admin.text
+    headers_admin = {"Authorization": f"Bearer {res_admin.json()['access_token']}"}
+
+    cat_code = f"PG-E2E-{_sec.token_hex(3).upper()}"
+    res_cat = client.post("/api/exemption-categories/", json={
+        "code": cat_code,
+        "name": "PG E2E Category",
+        "description": "Category for E2E credential verification",
+        "eligibility_requirements": "Valid identity reference",
+        "required_documents": [{"key": "opt_doc", "label": "Optional Proof", "required": False}],
+        "rule_reference": "Verified PG Test Rule",
+        "legal_reference": "Verified PG Test Rule",
+        "authority_verified": True,
+        "is_active": True
+    }, headers=headers_admin)
+    assert res_cat.status_code == 200, res_cat.text
+    cat_id = res_cat.json()["category_id"]
+
+    reset_rate_limit("register:testclient")
+    uname = f"pg_user_{_sec.token_hex(4)}"
+    res_reg = client.post("/api/auth/register", json={
+        "username": uname,
+        "password": "PgUserPass!2026",
+        "full_name": "PG E2E Applicant",
+        "email": f"{uname}@example.com",
+        "phone": "9876543210"
+    })
+    assert res_reg.status_code == 201, res_reg.text
+    headers_user = {"Authorization": f"Bearer {res_reg.json()['access_token']}"}
+
+    res_app = client.post("/api/exemption-applications/", json={
+        "category_id": cat_id,
+        "applicant_full_name": "PG E2E Applicant",
+        "contact_phone": "9876543210",
+        "contact_email": f"{uname}@example.com",
+        "identity_reference": "ID-PG-001",
+        "submit_immediately": True
+    }, headers=headers_user)
     assert res_app.status_code == 200, res_app.text
-    app_data = res_app.json()
-    application_id = app_data["application_id"]
+    application_id = res_app.json()["application_id"]
 
-    # 3. Login as Department Head (Western Command)
-    res_head = client.post("/api/auth/login", json={
-        "username_or_email": "head.western",
-        "password": "WestH3ad#2026$Transit"
-    })
-    assert res_head.status_code == 200, res_head.text
-    token_head = res_head.json()["access_token"]
-    headers_head = {"Authorization": f"Bearer {token_head}"}
-
-    # 4. Department Head Approves Pass -> Ed25519 Cryptographic Signing
-    approval_payload = {
-        "application_id": application_id,
+    res_approve = client.post(f"/api/exemption-applications/{application_id}/review", json={
         "action": "approve",
-        "admin_notes": "Approved for official military transit."
-    }
-    res_approve = client.post("/api/passes/review", json=approval_payload, headers=headers_head)
+        "comment": "Approved for E2E verification."
+    }, headers=headers_admin)
     assert res_approve.status_code == 200, res_approve.text
-    approve_data = res_approve.json()
-    assert approve_data["status"] == "success"
-    pass_code = approve_data["pass_code"]
-    assert pass_code.startswith("SEVA-2026-WC-")
+    cred_code = res_approve.json()["credential_code"]
+    assert cred_code.startswith("SEVA-CRED-")
 
-    # 5. Public QR Verification: Valid Pass
-    res_verify = client.post("/api/verification/verify-public", json={"pass_code": pass_code})
+    reset_rate_limit("verify:testclient")
+    res_verify = client.post("/api/verification/verify-public", json={"pass_code": cred_code})
     assert res_verify.status_code == 200, res_verify.text
     verif_data = res_verify.json()
     assert verif_data["result"] == "VALID"
     assert verif_data["verification_checks"]["signature_valid"] is True
-    assert "service_number" not in verif_data["pass_data"]  # PII Protection
+    assert "documents" not in verif_data
 
-    # 6. Public QR Verification: Vehicle Mismatch
-    res_mismatch = client.post("/api/verification/verify-public", json={
-        "pass_code": pass_code,
-        "scanned_vehicle_reg": "DL01-FAKEREG-0000"
+    # Tampered Payload (Cryptographic integrity check)
+    reset_rate_limit("verify:testclient")
+    tampered_res = client.post("/api/verification/verify-public", json={
+        "qr_payload": json.dumps({"t": "ltc", "c": cred_code, "k": "tampered", "s": "a" * 40})
     })
-    assert res_mismatch.status_code == 200
-    mismatch_data = res_mismatch.json()
-    assert mismatch_data["result"] == "VEHICLE_MISMATCH"
-
-    # 7. Tampered Payload Simulation (Cryptographic integrity check)
-    tampered_sim = client.post("/api/verification/simulate-scenario", json={"scenario_type": "tampered"})
-    assert tampered_sim.status_code == 200
-    v4 = tampered_sim.json()
+    assert tampered_res.status_code == 200
+    v4 = tampered_res.json()
     assert v4["result"] == "INVALID"
     assert v4["verification_checks"]["signature_valid"] is False
 
 
 # ============================================================================
-# 4. CROSS-DEPARTMENT IDOR PROTECTION TESTS
+# 4. CROSS-USER IDOR & ROLE ENFORCEMENT TESTS
 # ============================================================================
 
 def test_cross_department_idor_rejection():
     """
-    Verifies that a Department Head from Northern Command CANNOT approve or reject
-    an application belonging to Western Command. (Strict Department Isolation).
+    Verifies that a standard USER cannot upload to, submit, or approve another
+    USER's exemption application (strict ownership and RBAC isolation).
     """
-    # 1. Arvind submits application in Northern Command (dept-nc-01)
-    res_login_nc = client.post("/api/auth/login", json={"username_or_email": "arvind.deshmukh", "password": "ArvindPass#2026$Duty"})
-    arvind_headers = {"Authorization": f"Bearer {res_login_nc.json()['access_token']}"}
+    import secrets as _sec
+    from app.rate_limit import reset_rate_limit
 
-    res_app = client.post("/api/passes/apply", json={
-        "department_id": "dept-nc-01",
-        "vehicle_registration_number": "22D 112233P",
-        "vehicle_type": "Escort Jeep",
-        "journey_origin": "Udhampur",
-        "journey_destination": "Jammu",
-        "journey_purpose": "Official convoy",
-        "journey_date": "2026-11-25",
-        "requested_start_time": "2026-11-25T07:00:00Z",
-        "requested_end_time": "2026-11-25T19:00:00Z",
-        "eligibility_basis": "OFFICIAL_DUTY"
-    }, headers=arvind_headers)
-    app_id = res_app.json()["application_id"]
+    reset_rate_limit("register:testclient")
+    u1 = f"idor_u1_{_sec.token_hex(3)}"
+    r1 = client.post("/api/auth/register", json={
+        "username": u1, "password": "IdorPass!2026", "full_name": "IDOR One",
+        "email": f"{u1}@example.com", "phone": "9999900001"
+    })
+    assert r1.status_code == 201
+    h1 = {"Authorization": f"Bearer {r1.json()['access_token']}"}
 
-    # 2. Western Head tries to approve Northern Command application!
-    res_login_wc = client.post("/api/auth/login", json={"username_or_email": "head.western", "password": "WestH3ad#2026$Transit"})
-    wc_headers = {"Authorization": f"Bearer {res_login_wc.json()['access_token']}"}
+    reset_rate_limit("register:testclient")
+    u2 = f"idor_u2_{_sec.token_hex(3)}"
+    r2 = client.post("/api/auth/register", json={
+        "username": u2, "password": "IdorPass!2026", "full_name": "IDOR Two",
+        "email": f"{u2}@example.com", "phone": "9999900002"
+    })
+    assert r2.status_code == 201
+    h2 = {"Authorization": f"Bearer {r2.json()['access_token']}"}
 
-    rogue_approve = client.post("/api/passes/review", json={
-        "application_id": app_id,
-        "action": "approve"
-    }, headers=wc_headers)
+    cats = client.get("/api/exemption-categories/active").json()["categories"]
+    if not cats:
+        from app.auth import create_access_token
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT id FROM profiles WHERE role = 'CENTRAL_ADMIN' LIMIT 1")
+        adm = cur.fetchone()
+        conn.close()
+        adm_tok = create_access_token({"sub": adm["id"], "role": "CENTRAL_ADMIN"})
+        c_res = client.post("/api/exemption-categories/", json={
+            "code": f"IDOR-CAT-{_sec.token_hex(3).upper()}",
+            "name": "IDOR Test Category",
+            "description": "Category for IDOR test",
+            "eligibility_requirements": "Identity proof",
+            "required_documents": [{"key": "opt_doc", "label": "Optional Proof", "required": False}],
+            "rule_reference": "Verified IDOR Rule",
+            "legal_reference": "Verified IDOR Rule",
+            "authority_verified": True,
+            "is_active": True
+        }, headers={"Authorization": f"Bearer {adm_tok}"})
+        cat_id = c_res.json()["category_id"]
+    else:
+        cat_id = cats[0]["id"]
 
-    # Must be FORBIDDEN 403!
-    assert rogue_approve.status_code == 403
-    assert "outside your assigned department" in rogue_approve.json()["detail"]
+    app_r = client.post("/api/exemption-applications/", json={
+        "category_id": cat_id,
+        "applicant_full_name": "IDOR One",
+        "contact_phone": "9999900001",
+        "contact_email": f"{u1}@example.com",
+        "identity_reference": "IDOR-001",
+        "submit_immediately": False
+    }, headers=h1)
+    assert app_r.status_code == 200
+    app_id = app_r.json()["application_id"]
+
+    # User 2 cannot submit User 1's application
+    rogue_sub = client.post(f"/api/exemption-applications/{app_id}/submit", headers=h2)
+    assert rogue_sub.status_code == 403
+
+    # User 2 cannot approve applications
+    rogue_rev = client.post(f"/api/exemption-applications/{app_id}/review", json={"action": "approve"}, headers=h2)
+    assert rogue_rev.status_code == 403
 
 
 # ============================================================================

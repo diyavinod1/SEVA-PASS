@@ -30,6 +30,15 @@ def create_access_token(data: Dict[str, Any], expires_delta: Optional[timedelta]
     encoded_jwt = jwt.encode(to_encode, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
     return encoded_jwt
 
+def create_mfa_challenge_token(user_id: str) -> str:
+    """Short-lived token issued after password verification when Admin TOTP MFA is enabled."""
+    expire = datetime.now(timezone.utc) + timedelta(minutes=5)
+    return jwt.encode(
+        {"sub": user_id, "token_type": "mfa_challenge", "exp": expire},
+        settings.JWT_SECRET,
+        algorithm=settings.JWT_ALGORITHM,
+    )
+
 def decode_access_token(token: str) -> Optional[Dict[str, Any]]:
     try:
         payload = jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
@@ -43,7 +52,7 @@ def get_current_user_optional(
     if not auth:
         return None
     payload = decode_access_token(auth.credentials)
-    if not payload:
+    if not payload or payload.get("token_type") == "mfa_challenge":
         return None
     user_id = payload.get("sub")
     if not user_id:
@@ -61,7 +70,11 @@ def get_current_user_optional(
     conn.close()
     if not row:
         return None
-    return dict(row)
+    user = dict(row)
+    role = (user.get("role") or "").upper()
+    if role not in ("USER", "CENTRAL_ADMIN"):
+        return None
+    return user
 
 def get_current_user(
     current_user: Optional[Dict[str, Any]] = Depends(get_current_user_optional)
@@ -75,29 +88,20 @@ def get_current_user(
     return current_user
 
 def require_admin(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
-    role = current_user.get("role", "").upper()
-    if role not in ("CENTRAL_ADMIN", "ADMIN"):
+    role = (current_user.get("role") or "").upper()
+    if role != "CENTRAL_ADMIN":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access restricted to Central Platform Administrators."
         )
     return current_user
 
-def require_department_head(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
-    role = current_user.get("role", "").upper()
-    if role not in ("DEPARTMENT_HEAD", "CENTRAL_ADMIN", "ADMIN"):
+def require_user(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+    role = (current_user.get("role") or "").upper()
+    if role not in ("USER", "CENTRAL_ADMIN"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access restricted to Department Heads."
-        )
-    return current_user
-
-def require_personnel(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
-    role = current_user.get("role", "").upper()
-    if role not in ("PERSONNEL", "DEPARTMENT_HEAD", "CENTRAL_ADMIN", "ADMIN"):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access restricted to verified Personnel."
+            detail="Access restricted to registered platform users."
         )
     return current_user
 

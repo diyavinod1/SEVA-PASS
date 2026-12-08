@@ -150,3 +150,48 @@ def fetch_private_document(storage_backend: str, storage_path: str) -> bytes:
     if not file_path.is_file():
         raise HTTPException(status_code=404, detail="Stored document file not found.")
     return file_path.read_bytes()
+
+
+def create_signed_doc_token(
+    application_id: str,
+    doc_id: str,
+    requester_id: str,
+    ttl_seconds: int = 120,
+) -> str:
+    """Create a short-lived HMAC-SHA256 token scoped to one document and requester."""
+    import hmac
+    import time
+
+    exp = int(time.time()) + max(15, min(ttl_seconds, 300))
+    payload = f"{application_id}:{doc_id}:{requester_id}:{exp}"
+    sig = hmac.new(
+        settings.JWT_SECRET.encode("utf-8"),
+        payload.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{exp}.{requester_id}.{sig}"
+
+
+def verify_signed_doc_token(token: str, application_id: str, doc_id: str) -> str:
+    """Verify a short-lived signed document token; returns requester_id or raises HTTP 403."""
+    import hmac
+    import time
+
+    try:
+        exp_str, requester_id, sig = token.split(".", 2)
+        exp = int(exp_str)
+    except Exception:
+        raise HTTPException(status_code=403, detail="Invalid signed document token.")
+
+    if int(time.time()) > exp:
+        raise HTTPException(status_code=403, detail="Signed document link has expired.")
+
+    payload = f"{application_id}:{doc_id}:{requester_id}:{exp}"
+    expected = hmac.new(
+        settings.JWT_SECRET.encode("utf-8"),
+        payload.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(expected, sig):
+        raise HTTPException(status_code=403, detail="Invalid signed document signature.")
+    return requester_id

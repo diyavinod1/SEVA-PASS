@@ -4,11 +4,10 @@ from typing import Dict, Any, List
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
-from app.auth import get_current_user, require_personnel
+from app.auth import require_admin, require_user
 from app.crypto import signer
 from app.database import get_db_connection, log_audit
 from app.models import CredentialRevocationRequest
-from app.routers.exemption_applications_routes import _check_reviewer_authorization
 
 router = APIRouter(prefix="/api/credentials", tags=["Long-Term Exemption Credentials"])
 
@@ -28,7 +27,7 @@ def _enrich_credential(row: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @router.get("/my")
-def get_my_credentials(current_user: Dict[str, Any] = Depends(require_personnel)):
+def get_my_credentials(current_user: Dict[str, Any] = Depends(require_user)):
     """
     Returns all Long-Term Exemption Credentials issued to the logged-in applicant.
     """
@@ -50,15 +49,8 @@ def get_my_credentials(current_user: Dict[str, Any] = Depends(require_personnel)
 
 @router.get("", include_in_schema=False)
 @router.get("/")
-def list_credentials(current_user: Dict[str, Any] = Depends(get_current_user)):
-    """
-    Central Admin lists all issued long-term credentials.
-    Department Head lists credentials for categories they are authorised to review.
-    """
-    role = current_user.get("role", "").upper()
-    if role not in ("CENTRAL_ADMIN", "ADMIN", "DEPARTMENT_HEAD"):
-        raise HTTPException(status_code=403, detail="Unauthorized to list issued credentials.")
-
+def list_credentials(current_user: Dict[str, Any] = Depends(require_admin)):
+    """Central Admin lists all issued long-term credentials."""
     conn = get_db_connection()
     cursor = conn.cursor()
     query = """
@@ -69,14 +61,9 @@ def list_credentials(current_user: Dict[str, Any] = Depends(get_current_user)):
         JOIN exemption_categories ec ON ltc.category_id = ec.id
         JOIN profiles p ON ltc.applicant_id = p.id
         LEFT JOIN credential_revocations cr ON ltc.id = cr.credential_id
+        ORDER BY ltc.issued_at DESC
     """
-    params: List[Any] = []
-    if role == "DEPARTMENT_HEAD":
-        query += " WHERE (ec.authorized_department_id = ? OR ec.authorized_reviewer_id = ?)"
-        params.extend([current_user.get("assigned_department_id"), current_user["id"]])
-
-    query += " ORDER BY ltc.issued_at DESC"
-    cursor.execute(query, params)
+    cursor.execute(query)
     creds = [_enrich_credential(r) for r in cursor.fetchall()]
     conn.close()
     return {"credentials": creds}
@@ -85,29 +72,23 @@ def list_credentials(current_user: Dict[str, Any] = Depends(get_current_user)):
 @router.post("/revoke")
 def revoke_credential(
     req: CredentialRevocationRequest,
-    current_user: Dict[str, Any] = Depends(get_current_user),
+    current_user: Dict[str, Any] = Depends(require_admin),
     request: Request = None,
 ):
-    """
-    Revokes an active Long-Term Exemption Credential.
-    Restricted to Central Admin or the category's authorised reviewer.
-    """
+    """Revokes an active Long-Term Exemption Credential (Central Admin only)."""
     conn = get_db_connection()
     cursor = conn.cursor()
 
     try:
-        cursor.execute("""
-            SELECT ltc.*, ec.authorized_department_id, ec.authorized_reviewer_id
-            FROM long_term_credentials ltc
-            JOIN exemption_categories ec ON ltc.category_id = ec.id
-            WHERE ltc.id = ?
-        """, (req.credential_id,))
+        cursor.execute(
+            "SELECT ltc.* FROM long_term_credentials ltc WHERE ltc.id = ?",
+            (req.credential_id,),
+        )
         cred = cursor.fetchone()
         if not cred:
             raise HTTPException(status_code=404, detail="Credential not found.")
 
         cred_dict = dict(cred)
-        _check_reviewer_authorization(current_user, cred_dict)
 
         if cred_dict["status"] == "revoked":
             raise HTTPException(status_code=400, detail="Credential is already revoked.")
